@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Krillión en Español — Inmersión Infinita</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=JetBrains+Mono:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="zone-epipelagic">
+  <!-- Rayos solares y partículas submarinas -->
+  <div class="sun-rays"></div>
+  <div id="particles-container"></div>
+
+  <div class="app-shell">
+    <!-- Barra de navegación superior -->
+    <header class="topbar">
+      <div class="brand" id="brand-home" title="Volver al menú principal">
+        <div class="brand-logo">🦐</div>
+        <div>
+          <div class="brand-title">KRILLIÓN // ES</div>
+          <div class="brand-sub" id="current-zone-label">Zona Epipelágica (Luz Solar)</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button class="icon-btn" id="btn-open-log" type="button">
+          📓 Bitácora (<span id="stat-best-survival">0m</span>)
+        </button>
+        <button class="icon-btn" id="btn-open-ai" type="button">
+          🤖 Conectar IA
+        </button>
+        <button class="icon-btn" id="btn-toggle-sound" type="button">
+          🔊 Sonido
+        </button>
+      </div>
+    </header>
+
+    <!-- Grilla principal: Panel izquierdo + Batimetría derecha -->
+    <main class="main-grid">
+      <!-- COLUMNA IZQUIERDA -->
+      <section class="card-panel">
+        <!-- 1. PANTALLA DE INICIO / CONFIGURACIÓN -->
+        <div id="screen-home">
+          <div class="hero-header">
+            <span class="hero-badge">🌊 Trivia de Rareza Submarina en Español</span>
+            <h1 class="hero-title">Cuanto más rara tu respuesta, más profundo bajás</h1>
+            <p class="hero-desc">
+              Evitá las respuestas obvias que piensa todo el mundo (<em>Plancton</em>) y buscá joyas ocultas pero reales para sumergir tu submarino hasta ser <strong>Uno en un Krillión</strong>.
+            </p>
+          </div>
+
+          <!-- Selector de Modo -->
+          <div class="modes-grid">
+            <div class="mode-card selected" id="mode-card-survival">
+              <div class="mode-icon">🫧</div>
+              <div class="mode-name">Supervivencia Infinita</div>
+              <p class="mode-text">
+                Consignas sin límite con <strong>3 tanques de oxígeno</strong>. Cada fallo consume 1 tanque; lograr un <em>Uno en un Krillión</em> recupera +1 O₂.
+              </p>
+              <span class="mode-tag">RÉCORD: <span id="stat-best-survival-card">Infinito</span></span>
+            </div>
+
+            <div class="mode-card" id="mode-card-classic7">
+              <div class="mode-icon">⚓</div>
+              <div class="mode-name">Inmersión de 7 Rondas</div>
+              <p class="mode-text">
+                El formato clásico de Krillion: <strong>7 consignas por partida</strong> para alcanzar la máxima profundidad posible (hasta 7.000m) sin límite diario.
+              </p>
+              <span class="mode-tag">MEJOR 7 RONDAS: <span id="stat-best-classic">0m</span></span>
+            </div>
+          </div>
+
+          <!-- Opciones de partida -->
+          <div class="setup-options">
+            <div class="field-group">
+              <label class="field-label" for="setup-timer">⏱️ Reloj por Consigna</label>
+              <select class="select-input" id="setup-timer">
+                <option value="25" selected>25 segundos (Estándar Krillion)</option>
+                <option value="40">40 segundos (Exploración tranquila)</option>
+                <option value="0">Sin límite de tiempo (Modo Zen)</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="setup-category">🧭 Temática del Océano</label>
+              <select class="select-input" id="setup-category">
+                <option value="all" selected>Todas las categorías mezcladas</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Escala de rareza -->
+          <div style="margin-bottom:10px;font-size:0.78rem;font-weight:700;color:var(--text-secondary);text-transform:uppercase;letter-spacing:0.6px;">
+            Escala de Profundidad por Respuesta
+          </div>
+          <div class="tiers-preview">
+            <div class="tier-pill">
+              <span>🦐</span>
+              <div class="tier-pill-info">
+                <span class="tier-pill-name" style="color:#38bdf8;">Plancton</span>
+                <span class="tier-pill-depth">20m – 85m (Obvia)</span>
+              </div>
+            </div>
+            <div class="tier-pill">
+              <span>🐟</span>
+              <div class="tier-pill-info">
+                <span class="tier-pill-name" style="color:#34d399;">Cardumen</span>
+                <span class="tier-pill-depth">110m – 230m (Común)</span>
+              </div>
+            </div>
+            <div class="tier-pill">
+              <span>🐙</span>
+              <div class="tier-pill-info">
+                <span class="tier-pill-name" style="color:#a78bfa;">Aguas Profundas</span>
+                <span class="tier-pill-depth">260m – 430m (Pensada)</span>
+              </div>
+            </div>
+            <div class="tier-pill">
+              <span>🦈</span>
+              <div class="tier-pill-info">
+                <span class="tier-pill-name" style="color:#f472b6;">Zona Abisal</span>
+                <span class="tier-pill-depth">460m – 680m (Rara)</span>
+              </div>
+            </div>
+            <div class="tier-pill">
+              <span>🪼</span>
+              <div class="tier-pill-info">
+                <span class="tier-pill-name" style="color:#fb923c;">Fosa Hadal</span>
+                <span class="tier-pill-depth">710m – 880m (Nicho)</span>
+              </div>
+            </div>
+            <div class="tier-pill">
+              <span>👑</span>
+              <div class="tier-pill-info">
+                <span class="tier-pill-name" style="color:#facc15;">Uno en un Krillión</span>
+                <span class="tier-pill-depth">920m – 1000m (Legendaria)</span>
+              </div>
+            </div>
+          </div>
+
+          <button class="btn-primary" id="btn-start-dive" type="button">
+            🤿 Iniciar Inmersión Submarina
+          </button>
+        </div>
+
+        <!-- 2. PANTALLA DE JUEGO EN CURSO -->
+        <div id="screen-game" class="hidden">
+          <div class="hud-bar">
+            <div class="hud-stat">
+              <span>Consigna</span>
+              <span class="hud-stat-value" id="hud-round">1 / 7</span>
+            </div>
+
+            <div class="hud-stat" id="hud-oxygen-wrap">
+              <span>Oxígeno</span>
+              <div class="oxygen-tanks" id="oxygen-tanks"></div>
+            </div>
+
+            <div class="hud-stat">
+              <span>⏱️</span>
+              <span class="hud-stat-value" id="hud-timer-text">25s</span>
+            </div>
+
+            <div class="hud-stat">
+              <span>Profundidad</span>
+              <span class="hud-stat-value" id="hud-depth">0m</span>
+            </div>
+          </div>
+
+          <!-- Barra de tiempo -->
+          <div class="timer-track" id="timer-track">
+            <div class="timer-fill" id="timer-fill"></div>
+          </div>
+
+          <!-- Consigna actual -->
+          <div class="prompt-box">
+            <span class="prompt-category-chip" id="prompt-category">Geografía</span>
+            <h2 class="prompt-question" id="prompt-question">Cargando consigna...</h2>
+            <p class="prompt-hint" id="prompt-hint"></p>
+          </div>
+
+          <!-- Input de respuesta -->
+          <form class="answer-form" id="answer-form" autocomplete="off">
+            <input
+              type="text"
+              class="answer-input"
+              id="answer-input"
+              placeholder="Escribí una respuesta lo menos obvia posible..."
+              autofocus
+            />
+            <button type="submit" class="answer-submit" id="answer-submit">
+              Sumergirse ↓
+            </button>
+          </form>
+
+          <div class="action-row">
+            <button type="button" class="btn-secondary" id="btn-skip-round">
+              ⏭️ Saltear consigna
+            </button>
+            <button type="button" class="btn-secondary" id="btn-end-run" style="color:#fb7185;border-color:rgba(251,113,133,0.3);">
+              🛑 Emerger / Terminar
+            </button>
+          </div>
+
+          <!-- Tarjeta de resultado de la ronda -->
+          <div id="feedback-container" class="feedback-card hidden"></div>
+        </div>
+
+        <!-- 3. PANTALLA DE RESUMEN DE INMERSIÓN -->
+        <div id="screen-summary" class="hidden">
+          <div class="hero-header" style="margin-bottom:12px;">
+            <span class="hero-badge">🏁 Reporte Batimétrico Final</span>
+            <h2 class="hero-title" style="font-size:1.65rem;">Inmersión Completada</h2>
+            <p class="hero-desc" id="summary-subtitle"></p>
+          </div>
+
+          <div class="summary-score-box">
+            <div style="font-size:0.8rem;text-transform:uppercase;letter-spacing:1px;color:var(--text-secondary);">
+              Profundidad Total Alcanzada
+            </div>
+            <div class="summary-big-depth" id="summary-total-depth">0 m</div>
+            <div class="summary-rank-title" id="summary-rank">🤿 Buzo de Arrecife</div>
+          </div>
+
+          <div class="summary-list" id="summary-list"></div>
+
+          <div style="display:flex;gap:12px;flex-wrap:wrap;">
+            <button type="button" class="btn-primary" id="btn-play-again" style="flex:2;">
+              🔄 Nueva Inmersión
+            </button>
+            <button type="button" class="btn-secondary" id="btn-share-result" style="flex:1;">
+              📋 Copiar Resultado
+            </button>
+            <button type="button" class="btn-secondary" id="btn-back-home">
+              🏠 Menú
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- COLUMNA DERECHA: MEDIDOR DE PROFUNDIDAD Y BITÁCORA EN VIVO -->
+      <aside class="bathymetry-panel">
+        <div class="bathy-header">
+          <span class="bathy-title">Sonda Batimétrica</span>
+          <span class="bathy-current" id="bathy-current-depth">0m</span>
+        </div>
+
+        <div class="ocean-shaft">
+          <div class="zone-marker" style="top: 6%;">0m — Superficie</div>
+          <div class="zone-marker" style="top: 24%;">200m — Crepuscular</div>
+          <div class="zone-marker" style="top: 46%;">1.000m — Medianoche</div>
+          <div class="zone-marker" style="top: 68%;">3.000m — Zona Abisal</div>
+          <div class="zone-marker" style="top: 88%;">5.500m+ — Fosa Hadal</div>
+
+          <div class="sub-diver" id="sub-diver">
+            <div class="sub-avatar" title="Tu submarino Krill">🤿</div>
+            <div class="sub-depth-tag" id="sub-depth-tag">0 m</div>
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span class="bathy-title">Registro de Descenso</span>
+          <span style="font-size:0.75rem;color:var(--accent-gold);">👑 <span id="stat-krillions">0</span></span>
+        </div>
+
+        <div class="dive-history-mini" id="mini-dive-log">
+          <div style="font-size:0.78rem;color:var(--text-secondary);text-align:center;padding:12px 0;">
+            Aún en la superficie (0m)...
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- MODAL: CONECTAR IA GEMINI (OPCIONAL) -->
+  <div class="modal-backdrop hidden" id="modal-ai">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 class="modal-title">🤖 Juez Híbrido con IA (Opcional)</h3>
+        <button class="close-btn" id="btn-close-ai" type="button">&times;</button>
+      </div>
+      <p style="font-size:0.9rem;color:var(--text-secondary);line-height:1.5;margin-bottom:14px;">
+        El juego incluye una gran base de datos local en español lista para jugar sin conexión.
+        Si además ingresás una <strong>API Key de Google Gemini</strong>, cualquier respuesta creativa o ultra específica que escribas y que no esté en la lista local será evaluada en tiempo real por IA y guardada en tu diccionario.
+      </p>
+      <div class="field-group" style="margin-bottom:16px;">
+        <label class="field-label" for="input-gemini-key">Gemini API Key (se guarda solo en tu navegador)</label>
+        <input
+          type="password"
+          class="text-input"
+          id="input-gemini-key"
+          placeholder="AIzaSy..."
+        />
+      </div>
+      <div style="display:flex;gap:10px;justify-content:flex-end;">
+        <button class="btn-secondary" id="btn-clear-ai" type="button">Borrar Key</button>
+        <button class="btn-primary" id="btn-save-ai" type="button" style="width:auto;padding:11px 22px;">
+          Guardar Configuración
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: BITÁCORA Y ESTADÍSTICAS -->
+  <div class="modal-backdrop hidden" id="modal-log">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 class="modal-title">📓 Bitácora del Buzo</h3>
+        <button class="close-btn" id="btn-close-log" type="button">&times;</button>
+      </div>
+      <div id="log-modal-body"></div>
+    </div>
+  </div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

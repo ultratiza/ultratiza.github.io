@@ -10,6 +10,7 @@
             --card-bg: rgba(10, 15, 25, 0.9);
             --border-primary: #00ffff;
             --border-secondary: #ff00ff;
+            --border-tertiary: #2dd4bf;
             --text-main: #e0f7fa;
             --text-muted: #607d8b;
             --font-main: 'Courier New', Courier, monospace;
@@ -42,7 +43,7 @@
             gap: 20px;
             flex-wrap: wrap;
             justify-content: center;
-            max-width: 600px;
+            max-width: 760px;
             width: 100%;
         }
 
@@ -78,6 +79,16 @@
             box-shadow: 0 0 20px rgba(255, 0, 255, 0.3);
         }
 
+        .btn-card.krillion {
+            border-color: var(--border-tertiary);
+            box-shadow: 0 0 15px rgba(45, 212, 191, 0.1);
+        }
+
+        .btn-card.krillion:hover {
+            background: rgba(45, 212, 191, 0.1);
+            box-shadow: 0 0 20px rgba(45, 212, 191, 0.3);
+        }
+
         .title {
             font-weight: bold;
             font-size: 1.1rem;
@@ -105,6 +116,12 @@
         <a href="Luthern/preguntas.html" class="btn-card luthern">
             <span class="title">LUTHERN</span>
             <span class="subtitle">// PREGUNTAS_MODULE</span>
+        </a>
+
+        <!-- Apunta al index.html dentro de Otro krillion -->
+        <a href="Otro%20krillion/index.html" class="btn-card krillion">
+            <span class="title">KRILLIÓN // ES</span>
+            <span class="subtitle">// ABYSSAL_DIVE_MODULE</span>
         </a>
     </main>
 
