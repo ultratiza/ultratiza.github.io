@@ -27,6 +27,11 @@ import {
 import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js';
 import { t, getShapeLabel } from './i18n.js';
+import {
+  generateBattleGridPaths,
+  drawExportBattleGrid,
+  applyInkSaverFilter,
+} from './battlegrid.js';
 
 const SVG_ICONS = {
   eyeOn: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
@@ -312,10 +317,13 @@ class MillitonApp {
       layers: [],
       activeLayerId: 1,
       selectedLayerIds: new Set([1]),
-      tool: 'brush', // brush | eraser | select-rect | select-lasso | select-crop | shape | bucket | eyedropper | pan
+      tool: 'brush', // brush | eraser | select-rect | select-lasso | select-crop | shape | battlegrid | bucket | eyedropper | pan
       shapeId: 'rect',
       shapeCategory: 'paint',
       shapeFilled: false,
+      battleGridType: 'square',
+      battleGridCellSize: 60,
+      battleGridCellUnit: 'px',
       color: '#1e293b',
       brushSize: 8,
       eraserSize: 28,
@@ -652,24 +660,79 @@ class MillitonApp {
       document.getElementById('file-import-img').click();
     });
 
-    // Export PNG modal
+    // Export PNG modal (A4 preview + battle grid + ink saver)
     const pngModal = document.getElementById('export-png-modal');
     const pngW = document.getElementById('png-width');
     const pngH = document.getElementById('png-height');
+    const expGridType = document.getElementById('exp-grid-type');
+    const expGridOpts = document.getElementById('exp-grid-opts');
+    const expGridSize = document.getElementById('exp-grid-size');
+    const expGridUnit = document.getElementById('exp-grid-unit');
+    const expGridColor = document.getElementById('exp-grid-color');
+    const expGridWidth = document.getElementById('exp-grid-width');
+    const expGridOpacity = document.getElementById('exp-grid-opacity');
+    const pngInkSaver = document.getElementById('png-ink-saver');
+    const pngTransparent = document.getElementById('png-transparent');
+
+    const syncExpGridUI = () => {
+      expGridOpts.classList.toggle('disabled', expGridType.value === 'none');
+      this.updateA4ExportPreview();
+    };
+
     document.getElementById('btn-close-export-png').addEventListener('click', () => pngModal.classList.add('hidden'));
-    pngModal.querySelectorAll('[data-png-scale]').forEach((btn) => {
+    pngModal.querySelectorAll('[data-png-preset]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const mult = parseInt(btn.dataset.pngScale, 10) || 1;
-        pngW.value = Math.min(16384, Math.round(this.renderer.width * mult));
-        pngH.value = Math.min(16384, Math.round(this.renderer.height * mult));
+        const p = btn.dataset.pngPreset;
+        if (p === '1x') {
+          pngW.value = Math.round(this.renderer.width);
+          pngH.value = Math.round(this.renderer.height);
+        } else if (p === '2x') {
+          pngW.value = Math.min(16384, Math.round(this.renderer.width * 2));
+          pngH.value = Math.min(16384, Math.round(this.renderer.height * 2));
+        } else if (p === 'a4v') {
+          pngW.value = 2480;
+          pngH.value = 3508;
+        } else if (p === 'a4h') {
+          pngW.value = 3508;
+          pngH.value = 2480;
+        }
+        this.updateA4ExportPreview();
       });
     });
+
+    [pngW, pngH, expGridType, expGridSize, expGridUnit, expGridColor, expGridWidth, expGridOpacity, pngInkSaver, pngTransparent].forEach((el) => {
+      el.addEventListener('input', syncExpGridUI);
+      el.addEventListener('change', syncExpGridUI);
+    });
+
     document.getElementById('btn-confirm-export-png').addEventListener('click', () => {
-      const w = Math.max(64, Math.min(16384, parseInt(pngW.value, 10) || this.renderer.width));
-      const h = Math.max(64, Math.min(16384, parseInt(pngH.value, 10) || this.renderer.height));
-      const transparent = document.getElementById('png-transparent').checked;
+      const opts = this.readExportPngOptions();
       pngModal.classList.add('hidden');
-      this.exportPng(w, h, transparent);
+      this.exportPng(opts);
+    });
+
+    // Battle Grid floating panel controls
+    document.getElementById('bg-type-tabs').querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.state.battleGridType = btn.dataset.bgType;
+        document.getElementById('bg-type-tabs').querySelectorAll('.tab-btn').forEach((b) =>
+          b.classList.toggle('active', b === btn)
+        );
+      });
+    });
+    document.getElementById('bg-cell-size').addEventListener('input', (e) => {
+      this.state.battleGridCellSize = Math.max(0.5, parseFloat(e.target.value) || 60);
+    });
+    document.getElementById('bg-cell-unit').addEventListener('change', (e) => {
+      this.state.battleGridCellUnit = e.target.value;
+      const inp = document.getElementById('bg-cell-size');
+      if (e.target.value === 'cm' && parseFloat(inp.value) > 20) {
+        inp.value = '2.54';
+        this.state.battleGridCellSize = 2.54;
+      } else if (e.target.value === 'px' && parseFloat(inp.value) < 10) {
+        inp.value = '60';
+        this.state.battleGridCellSize = 60;
+      }
     });
 
     document.getElementById('btn-undo').addEventListener('click', () => this.undo());
@@ -834,6 +897,14 @@ class MillitonApp {
     const sz = tool === 'eraser' ? this.state.eraserSize : this.state.brushSize;
     sliderSize.value = sz;
     valSize.textContent = `${sz} px`;
+
+    if (tool === 'battlegrid') {
+      const bgPanel = document.getElementById('panel-battlegrid');
+      if (bgPanel) {
+        bgPanel.classList.remove('hidden', 'collapsed');
+        this.panelManager.bringToFront(bgPanel);
+      }
+    }
 
     if (tool === 'pan') this.canvasEl.style.cursor = 'grab';
     else if (tool === 'eyedropper') this.canvasEl.style.cursor = 'copy';
@@ -1679,6 +1750,14 @@ class MillitonApp {
       return;
     }
 
+    // Battle Grid tool (drag corner-to-corner)
+    if (this.state.tool === 'battlegrid') {
+      this.pointerMode = 'battlegrid';
+      this.dragOriginCanvas = [cx, cy];
+      this.state.previewStrokes = [];
+      return;
+    }
+
     // Shapes
     if (this.state.tool === 'shape') {
       const shape = findShapeById(this.state.shapeId);
@@ -1806,6 +1885,35 @@ class MillitonApp {
       return;
     }
 
+    if (this.pointerMode === 'battlegrid' && this.dragOriginCanvas) {
+      const cellPx =
+        this.state.battleGridCellUnit === 'cm'
+          ? this.state.battleGridCellSize * (96 / 2.54)
+          : this.state.battleGridCellSize;
+      const cellCanvas = Math.max(4, cellPx) * this.state.view.scale;
+      const paths = generateBattleGridPaths(
+        this.state.battleGridType,
+        this.dragOriginCanvas[0],
+        this.dragOriginCanvas[1],
+        cx,
+        cy,
+        cellCanvas,
+        e.ctrlKey || e.shiftKey
+      );
+      const brush = this.makeBrush(false);
+      const layer = this.ensureActiveVectorLayer();
+      this.state.previewStrokes = paths.map((pts) => ({
+        id: -1,
+        brush,
+        flags: 0,
+        points: pts,
+        pressures: pts.map(() => 1.0),
+        layerId: layer.id,
+      }));
+      this.requestRender(false);
+      return;
+    }
+
     if (this.pointerMode === 'shape' && this.dragOriginCanvas) {
       const shape = findShapeById(this.state.shapeId);
       const constrain = e.ctrlKey || e.shiftKey;
@@ -1872,7 +1980,7 @@ class MillitonApp {
       return;
     }
 
-    if (mode === 'shape') {
+    if (mode === 'shape' || mode === 'battlegrid') {
       if (this.state.previewStrokes.length > 0) {
         const layer = this.ensureActiveVectorLayer();
         this.pushHistory();
@@ -2782,6 +2890,7 @@ class MillitonApp {
       } else if (k === 's') this.setTool('select-rect');
       else if (k === 'k') this.setTool('select-lasso');
       else if (k === 'c') this.setTool('select-crop');
+      else if (k === 't') this.setTool('battlegrid');
       else if (k === 'f') this.setTool('bucket');
       else if (k === 'u') this.setTool('shape');
       else if (k === 'h') this.setTool('pan');
@@ -3208,14 +3317,41 @@ class MillitonApp {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  openExportPngModal() {
-    document.getElementById('png-width').value = Math.round(this.renderer.width);
-    document.getElementById('png-height').value = Math.round(this.renderer.height);
-    document.getElementById('export-png-modal').classList.remove('hidden');
+  readExportPngOptions() {
+    const width = Math.max(64, Math.min(16384, parseInt(document.getElementById('png-width').value, 10) || 2480));
+    const height = Math.max(64, Math.min(16384, parseInt(document.getElementById('png-height').value, 10) || 3508));
+    const gridType = document.getElementById('exp-grid-type').value;
+    const gridVal = Math.max(0.3, parseFloat(document.getElementById('exp-grid-size').value) || 2.54);
+    const gridUnit = document.getElementById('exp-grid-unit').value;
+    const gridColor = document.getElementById('exp-grid-color').value || '#1e293b';
+    const gridLineWidth = Math.max(0.5, parseFloat(document.getElementById('exp-grid-width').value) || 2);
+    const gridOpacity = Math.max(0.05, Math.min(1, (parseInt(document.getElementById('exp-grid-opacity').value, 10) || 55) / 100));
+    const inkSaver = document.getElementById('png-ink-saver').checked;
+    const transparentBg = document.getElementById('png-transparent').checked;
+
+    const landscape = width >= height;
+    const pageWcm = landscape ? 29.7 : 21.0;
+    const pageHcm = landscape ? 21.0 : 29.7;
+    const cellPx = gridUnit === 'cm' ? (gridVal / pageWcm) * width : gridVal;
+
+    return {
+      width, height, gridType, gridVal, gridUnit, cellPx,
+      gridColor, gridLineWidth, gridOpacity, inkSaver, transparentBg,
+      pageWcm, pageHcm,
+    };
   }
 
-  exportPng(width = this.renderer.width, height = this.renderer.height, transparentBg = false) {
-    // Render crisp vector output at the exact requested resolution
+  openExportPngModal() {
+    const modal = document.getElementById('export-png-modal');
+    modal.classList.remove('hidden');
+    document.getElementById('exp-grid-opts').classList.toggle(
+      'disabled',
+      document.getElementById('exp-grid-type').value === 'none'
+    );
+    this.updateA4ExportPreview();
+  }
+
+  renderExportToCanvas(width, height, opts) {
     const outCanvas = document.createElement('canvas');
     const expRenderer = new CanvasRenderer(outCanvas);
     expRenderer.dpr = 1;
@@ -3251,12 +3387,83 @@ class MillitonApp {
       cursorScreenPos: null,
     };
 
-    expRenderer.renderSceneToCache(exportState, transparentBg);
-    expRenderer.sceneCanvas.toBlob((blob) => {
+    expRenderer.renderSceneToCache(exportState, opts.transparentBg && !opts.inkSaver);
+
+    if (opts.inkSaver) {
+      applyInkSaverFilter(expRenderer.sceneCtx, width, height);
+    }
+
+    if (opts.gridType && opts.gridType !== 'none') {
+      const ratio = width / opts.width;
+      drawExportBattleGrid(expRenderer.sceneCtx, width, height, {
+        type: opts.gridType,
+        cellPx: opts.cellPx * ratio,
+        color: opts.inkSaver ? '#222222' : opts.gridColor,
+        lineWidth: Math.max(0.7, opts.gridLineWidth * ratio),
+        opacity: opts.gridOpacity,
+      });
+    }
+
+    return expRenderer.sceneCanvas;
+  }
+
+  updateA4ExportPreview() {
+    const opts = this.readExportPngOptions();
+    const previewCanvas = document.getElementById('a4-preview-canvas');
+    if (!previewCanvas) return;
+
+    const landscape = opts.width >= opts.height;
+    const a4W = landscape ? 250 : 228;
+    const a4H = landscape ? Math.round(250 * (21.0 / 29.7)) : Math.round(228 * (29.7 / 21.0));
+    previewCanvas.width = a4W;
+    previewCanvas.height = a4H;
+
+    const pctx = previewCanvas.getContext('2d');
+    pctx.fillStyle = '#ffffff';
+    pctx.fillRect(0, 0, a4W, a4H);
+
+    // Fit exported image aspect ratio inside A4 sheet
+    const imgAspect = opts.width / opts.height;
+    const a4Aspect = a4W / a4H;
+    let drawW = a4W, drawH = a4H, ox = 0, oy = 0;
+    if (imgAspect > a4Aspect) {
+      drawH = Math.round(a4W / imgAspect);
+      oy = Math.round((a4H - drawH) / 2);
+    } else {
+      drawW = Math.round(a4H * imgAspect);
+      ox = Math.round((a4W - drawW) / 2);
+    }
+
+    const rendered = this.renderExportToCanvas(Math.max(32, drawW), Math.max(32, drawH), opts);
+    pctx.drawImage(rendered, ox, oy);
+
+    // Subtle A4 printable margin frame (5 mm)
+    const m = Math.round((0.5 / opts.pageWcm) * a4W);
+    pctx.strokeStyle = 'rgba(200, 80, 80, 0.35)';
+    pctx.setLineDash([3, 3]);
+    pctx.strokeRect(m + 0.5, m + 0.5, a4W - m * 2 - 1, a4H - m * 2 - 1);
+    pctx.setLineDash([]);
+
+    const meta = document.getElementById('a4-preview-meta');
+    if (meta) {
+      const cellsX = opts.cellPx > 0 ? (opts.width / opts.cellPx).toFixed(1) : '-';
+      const cellsY = opts.cellPx > 0 ? (opts.height / opts.cellPx).toFixed(1) : '-';
+      const cellCm = ((opts.cellPx / opts.width) * opts.pageWcm).toFixed(2);
+      meta.textContent =
+        opts.gridType !== 'none'
+          ? `A4 (${opts.pageWcm}×${opts.pageHcm} cm) · ${cellCm} cm (~${cellsX}×${cellsY})`
+          : `A4 (${opts.pageWcm}×${opts.pageHcm} cm) · ${opts.width}×${opts.height} px`;
+    }
+  }
+
+  exportPng(opts = null) {
+    const o = opts || this.readExportPngOptions();
+    const canvas = this.renderExportToCanvas(o.width, o.height, o);
+    canvas.toBlob((blob) => {
       if (blob) {
         const pngName = this.docName.replace(/\.mlt$/i, '') + '.png';
         this.downloadBlob(blob, pngName);
-        this.setStatus(`Exportado ${pngName} (${width}x${height} px).`);
+        this.setStatus(`Exportado ${pngName} (${o.width}x${o.height} px).`);
       }
     }, 'image/png');
   }

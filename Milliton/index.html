@@ -64,6 +64,7 @@
             <button data-toggle-panel="panel-tools" data-i18n="panel_tools">Herramientas</button>
             <button data-toggle-panel="panel-brush" data-i18n="panel_brush">Pincel y Color</button>
             <button data-toggle-panel="panel-shapes" data-i18n="panel_shapes">Formas</button>
+            <button data-toggle-panel="panel-battlegrid" data-i18n="panel_battlegrid">Grilla de batalla</button>
             <button data-toggle-panel="panel-layers" data-i18n="panel_layers">Capas</button>
             <div class="menu-divider"></div>
             <button id="btn-reset-layout" data-i18n="act_reset_layout">Restablecer diseño</button>
@@ -81,7 +82,7 @@
     </header>
 
     <!-- FLOATING PANEL: TOOLS -->
-    <section id="panel-tools" class="float-panel" data-panel="panel-tools" style="left: 12px; top: 40px; width: 46px; height: 394px;">
+    <section id="panel-tools" class="float-panel" data-panel="panel-tools" style="left: 12px; top: 40px; width: 46px; height: 432px;">
       <div class="fp-header" data-drag-handle>
         <span class="fp-title" data-i18n="panel_tools_short">Herr.</span>
         <div class="fp-controls">
@@ -108,6 +109,9 @@
         </button>
         <button class="tool-btn" data-tool="shape" data-i18n-title="tool_shape" title="Formas (U)">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 3 21 8.5 21 15.5 12 21 3 15.5 3 8.5 12 3"/></svg>
+        </button>
+        <button class="tool-btn" data-tool="battlegrid" data-i18n-title="tool_battlegrid" title="Grilla de batalla (T)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="18" height="18"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg>
         </button>
         <button class="tool-btn" data-tool="bucket" data-i18n-title="tool_bucket" title="Relleno / Bote de pintura (F)">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2c.8.8 2 .8 2.8 0L19 11Z"/><path d="m5 2 5 5"/><path d="M2 13h15"/><path d="M22 20a2 2 0 1 1-4 0c0-1.6 1.7-2.4 2-4 .3 1.6 2 2.4 2 4Z"/></svg>
@@ -184,6 +188,39 @@
           </div>
           <span class="hint-text" data-i18n="hint_ctrl_ratio">Mantén Ctrl para bloquear proporción</span>
         </div>
+      </div>
+      <div class="fp-resize" data-resize-handle></div>
+    </section>
+
+    <!-- FLOATING PANEL: BATTLE GRID -->
+    <section id="panel-battlegrid" class="float-panel hidden" data-panel="panel-battlegrid" style="left: 68px; top: 40px; width: 225px; height: 155px;">
+      <div class="fp-header" data-drag-handle>
+        <span class="fp-title" data-i18n="panel_battlegrid">Grilla de batalla</span>
+        <div class="fp-controls">
+          <button class="fp-btn" data-collapse title="Contraer">
+            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 5h6" stroke="currentColor" stroke-width="1.3"/></svg>
+          </button>
+          <button class="fp-btn" data-close title="Ocultar">
+            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.3"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="fp-body">
+        <div class="tabs" id="bg-type-tabs">
+          <button class="tab-btn active" data-bg-type="square" data-i18n="bg_square">Cuadrada</button>
+          <button class="tab-btn" data-bg-type="hex" data-i18n="bg_hex">Hexagonal</button>
+        </div>
+        <div class="inline-row">
+          <span data-i18n="bg_cell_size">Celda</span>
+          <div style="display:flex;gap:4px;align-items:center;">
+            <input id="bg-cell-size" type="number" min="0.5" max="2000" step="0.1" value="60" class="num-input" />
+            <select id="bg-cell-unit" class="sel-input">
+              <option value="px">px</option>
+              <option value="cm">cm</option>
+            </select>
+          </div>
+        </div>
+        <span class="hint-text" data-i18n="bg_drag_hint">Arrastra desde una esquina en el lienzo.</span>
       </div>
       <div class="fp-resize" data-resize-handle></div>
     </section>
@@ -311,38 +348,85 @@
     </div>
   </div>
 
-  <!-- MODAL: EXPORT PNG -->
+  <!-- MODAL: EXPORT PNG (WITH A4 PREVIEW, BATTLE GRID & INK SAVER) -->
   <div id="export-png-modal" class="modal hidden">
-    <div class="modal-card sm">
+    <div class="modal-card xl">
       <div class="modal-header">
         <span data-i18n="png_title">Exportar PNG</span>
         <button id="btn-close-export-png" class="fp-btn" title="Cerrar">
           <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.3"/></svg>
         </button>
       </div>
-      <div class="modal-body">
-        <div class="opt-section">
-          <div class="opt-heading" data-i18n="png_quick_scale">Escala rápida</div>
-          <div class="inline-row">
-            <button class="flat-btn" data-png-scale="1" data-i18n="png_scale_view">1x (Vista)</button>
-            <button class="flat-btn" data-png-scale="2">2x</button>
-            <button class="flat-btn" data-png-scale="3">3x</button>
-            <button class="flat-btn" data-png-scale="4">4x</button>
+      <div class="modal-body exp-layout">
+        <div class="exp-left">
+          <div class="opt-section">
+            <div class="opt-heading" data-i18n="png_quick_scale">Formato y escala</div>
+            <div class="inline-row">
+              <button class="flat-btn sm" data-png-preset="1x" data-i18n="png_scale_view">1x (Vista)</button>
+              <button class="flat-btn sm" data-png-preset="2x">2x</button>
+              <button class="flat-btn sm" data-png-preset="a4v" data-i18n="png_a4_v">A4 Vertical</button>
+              <button class="flat-btn sm" data-png-preset="a4h" data-i18n="png_a4_h">A4 Horizontal</button>
+            </div>
+            <div class="inline-row" style="margin-top:4px;">
+              <label class="chk"><span data-i18n="png_width">Ancho</span> <input id="png-width" type="number" min="64" max="16384" value="2480" class="num-input" /></label>
+              <label class="chk"><span data-i18n="png_height">Alto</span> <input id="png-height" type="number" min="64" max="16384" value="3508" class="num-input" /></label>
+            </div>
+          </div>
+
+          <div class="opt-section">
+            <div class="opt-heading" data-i18n="exp_grid_section">Grilla de batalla en exportación</div>
+            <div class="inline-row">
+              <span data-i18n="exp_grid_type">Tipo</span>
+              <select id="exp-grid-type" class="sel-input">
+                <option value="none" data-i18n="exp_grid_none">Sin grilla</option>
+                <option value="square" data-i18n="bg_square">Cuadrada</option>
+                <option value="hex" data-i18n="bg_hex">Hexagonal</option>
+              </select>
+            </div>
+            <div id="exp-grid-opts" class="exp-grid-opts">
+              <div class="inline-row">
+                <span data-i18n="bg_cell_size">Celda</span>
+                <div style="display:flex;gap:4px;align-items:center;">
+                  <input id="exp-grid-size" type="number" min="0.3" max="4000" step="0.1" value="2.54" class="num-input" />
+                  <select id="exp-grid-unit" class="sel-input">
+                    <option value="cm" selected>cm (A4)</option>
+                    <option value="px">px</option>
+                  </select>
+                </div>
+              </div>
+              <div class="inline-row">
+                <label class="chk"><span data-i18n="exp_grid_color">Color</span> <input id="exp-grid-color" type="color" value="#1e293b" /></label>
+                <label class="chk"><span data-i18n="exp_grid_width">Grosor</span> <input id="exp-grid-width" type="number" min="0.5" max="20" step="0.5" value="2" class="num-input sm" /></label>
+                <label class="chk"><span data-i18n="lbl_opacity">Opacidad</span> <input id="exp-grid-opacity" type="number" min="5" max="100" value="55" class="num-input sm" />%</label>
+              </div>
+            </div>
+          </div>
+
+          <div class="opt-section">
+            <div class="opt-heading" data-i18n="exp_print_section">Opciones de impresión</div>
+            <label class="opt-row">
+              <input id="png-ink-saver" type="checkbox" />
+              <div>
+                <b data-i18n="png_ink_saver">Ahorro de tinta (solo contornos)</b>
+                <span data-i18n="png_ink_saver_desc">Convierte el mapa en blanco y negro dejando únicamente los bordes/contornos para imprimir con mínima tinta.</span>
+              </div>
+            </label>
+            <label class="opt-row">
+              <input id="png-transparent" type="checkbox" />
+              <div>
+                <b data-i18n="png_transparent">Fondo transparente</b>
+                <span data-i18n="png_transparent_desc">Exporta únicamente las capas visibles sin el color de fondo del lienzo.</span>
+              </div>
+            </label>
           </div>
         </div>
-        <div class="opt-section">
-          <div class="opt-heading" data-i18n="png_resolution">Resolución (px)</div>
-          <div class="inline-row">
-            <label class="chk"><span data-i18n="png_width">Ancho</span> <input id="png-width" type="number" min="64" max="16384" value="1920" style="width:84px;background:var(--bg-input);color:var(--text);border:1px solid var(--border);padding:3px 5px;" /></label>
-            <label class="chk"><span data-i18n="png_height">Alto</span> <input id="png-height" type="number" min="64" max="16384" value="1080" style="width:84px;background:var(--bg-input);color:var(--text);border:1px solid var(--border);padding:3px 5px;" /></label>
+
+        <div class="exp-right">
+          <div class="opt-heading" data-i18n="png_a4_preview">Vista previa en hoja A4</div>
+          <div class="a4-stage">
+            <canvas id="a4-preview-canvas" width="240" height="340"></canvas>
           </div>
-          <label class="opt-row" style="margin-top:4px;">
-            <input id="png-transparent" type="checkbox" />
-            <div>
-              <b data-i18n="png_transparent">Fondo transparente</b>
-              <span data-i18n="png_transparent_desc">Exporta únicamente las capas visibles sin el color de fondo del lienzo.</span>
-            </div>
-          </label>
+          <div id="a4-preview-meta" class="hint-text" style="text-align:center;">A4 (21.0 x 29.7 cm)</div>
         </div>
       </div>
       <div class="modal-footer">
