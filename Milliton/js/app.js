@@ -47,8 +47,18 @@ const SVG_ICONS = {
 };
 
 const SETTINGS_KEY = 'milliton_settings_v1';
+const PALETTE_KEY = 'milliton_palette_v1';
 const IDB_NAME = 'milliton_storage_v1';
 const IDB_STORE = 'kv';
+
+const DEFAULT_PALETTE = [
+  '#111827', '#4b5563', '#9ca3af', '#ffffff',
+  '#ef4444', '#f97316', '#eab308', '#22c55e',
+  '#15803d', '#06b6d4', '#3b82f6', '#1e3a8a',
+  '#8b5cf6', '#ec4899', '#d6c39c', '#78350f',
+];
+
+const DEFAULT_RECENT = ['#1e293b', '#ef4444', '#22c55e', '#3b82f6', '#eab308', '#ffffff'];
 
 function openMillitonDb() {
   return new Promise((resolve, reject) => {
@@ -330,7 +340,9 @@ class MillitonApp {
       opacity: 1.0,
       usePressure: true,
       useSmoothing: true,
-      swatches: [...DEFAULT_SWATCHES],
+      palette: this.loadPalette(),
+      recentColors: [...DEFAULT_RECENT],
+      paletteDeleteMode: false,
       gridEnabled: false,
       gridType: 'square', // off -> square -> hex
       gridSize: MILTON_DEFAULT_SCALE * 48,
@@ -453,6 +465,29 @@ class MillitonApp {
         navigator.sendBeacon('/__bye');
       } catch {}
     });
+  }
+
+  loadPalette() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(PALETTE_KEY) || 'null');
+      if (Array.isArray(saved) && saved.length > 0) return saved;
+    } catch {}
+    return [...DEFAULT_PALETTE];
+  }
+
+  savePalette() {
+    try {
+      localStorage.setItem(PALETTE_KEY, JSON.stringify(this.state.palette));
+    } catch {}
+  }
+
+  pushRecentColor(hex) {
+    if (!hex) return;
+    const norm = hex.toLowerCase();
+    const list = this.state.recentColors.filter((c) => c.toLowerCase() !== norm);
+    list.unshift(norm);
+    this.state.recentColors = list.slice(0, 12);
+    this.renderSwatches();
   }
 
   loadSettings() {
@@ -834,6 +869,22 @@ class MillitonApp {
     colorInput.addEventListener('input', () => {
       this.state.color = colorInput.value;
     });
+
+    document.getElementById('btn-palette-add').addEventListener('click', () => {
+      const norm = this.state.color.toLowerCase();
+      if (!this.state.palette.some((c) => c.toLowerCase() === norm)) {
+        this.state.palette.push(norm);
+        this.savePalette();
+        this.renderSwatches();
+      }
+    });
+
+    const btnPalDel = document.getElementById('btn-palette-del');
+    btnPalDel.addEventListener('click', () => {
+      this.state.paletteDeleteMode = !this.state.paletteDeleteMode;
+      btnPalDel.classList.toggle('active', this.state.paletteDeleteMode);
+      document.getElementById('palette-swatches').classList.toggle('delete-mode', this.state.paletteDeleteMode);
+    });
     document.getElementById('bg-color-input').addEventListener('input', (e) => {
       this.state.view.backgroundColor = hexToRgb01(e.target.value);
       this.requestRender();
@@ -960,19 +1011,51 @@ class MillitonApp {
   }
 
   renderSwatches() {
-    const el = document.getElementById('swatches');
-    el.innerHTML = '';
-    this.state.swatches.forEach((hex) => {
-      const btn = document.createElement('button');
-      btn.className = 'swatch';
-      btn.style.background = hex;
-      btn.title = hex;
-      btn.addEventListener('click', () => {
-        this.state.color = hex;
-        document.getElementById('color-input').value = hex;
+    const recentEl = document.getElementById('recent-swatches');
+    const paletteEl = document.getElementById('palette-swatches');
+    if (recentEl) {
+      recentEl.innerHTML = '';
+      this.state.recentColors.forEach((hex) => {
+        const btn = document.createElement('button');
+        btn.className = `swatch${this.state.color.toLowerCase() === hex.toLowerCase() ? ' active' : ''}`;
+        btn.style.background = hex;
+        btn.title = hex;
+        btn.addEventListener('click', () => {
+          this.state.color = hex;
+          document.getElementById('color-input').value = hex;
+          this.renderSwatches();
+        });
+        recentEl.appendChild(btn);
       });
-      el.appendChild(btn);
-    });
+    }
+
+    if (paletteEl) {
+      paletteEl.innerHTML = '';
+      this.state.palette.forEach((hex, idx) => {
+        const btn = document.createElement('button');
+        btn.className = `swatch${this.state.color.toLowerCase() === hex.toLowerCase() ? ' active' : ''}`;
+        btn.style.background = hex;
+        btn.title = `${hex}`;
+        btn.addEventListener('click', () => {
+          if (this.state.paletteDeleteMode) {
+            this.state.palette.splice(idx, 1);
+            this.savePalette();
+            this.renderSwatches();
+            return;
+          }
+          this.state.color = hex;
+          document.getElementById('color-input').value = hex;
+          this.renderSwatches();
+        });
+        btn.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          this.state.palette.splice(idx, 1);
+          this.savePalette();
+          this.renderSwatches();
+        });
+        paletteEl.appendChild(btn);
+      });
+    }
   }
 
   renderShapesGrid() {
@@ -1726,6 +1809,7 @@ class MillitonApp {
       const hex = rgb01ToHex([data[0] / 255, data[1] / 255, data[2] / 255]);
       this.state.color = hex;
       document.getElementById('color-input').value = hex;
+      this.pushRecentColor(hex);
       this.setTool('brush');
       this.setStatus(`Color tomado: ${hex}`);
       return;
@@ -1975,6 +2059,7 @@ class MillitonApp {
       const s = this.state.workingStroke;
       s._bounds = getStrokeBounds(s);
       layer.strokes.push(s);
+      if ((s.flags & StrokeFlag.ERASER) === 0) this.pushRecentColor(this.state.color);
       this.state.workingStroke = null;
       this.requestRender();
       return;
@@ -1993,6 +2078,7 @@ class MillitonApp {
           stroke._bounds = getStrokeBounds(stroke);
           layer.strokes.push(stroke);
         }
+        this.pushRecentColor(this.state.color);
       }
       this.state.previewStrokes = [];
       this.dragOriginCanvas = null;
@@ -2161,6 +2247,7 @@ class MillitonApp {
       }
     }
 
+    this.pushRecentColor(this.state.color);
     this.requestRender(true);
     this.setStatus(`Relleno aplicado (${strokesAdded} trazos).`);
   }
@@ -3089,8 +3176,14 @@ class MillitonApp {
     this.state.selectedLayerIds = new Set([this.state.activeLayerId]);
 
     if (doc.colorButtons && doc.colorButtons.length > 0) {
-      this.state.swatches = doc.colorButtons.slice(0, 12).map((rgba) => rgb01ToHex(rgba));
-      this.renderSwatches();
+      const loaded = doc.colorButtons
+        .filter((rgba) => rgba && (rgba[3] ?? 1) > 0.01)
+        .slice(0, 12)
+        .map((rgba) => rgb01ToHex(rgba));
+      if (loaded.length > 0) {
+        this.state.recentColors = loaded;
+        this.renderSwatches();
+      }
     }
 
     this.state.selection = null;
@@ -3175,7 +3268,7 @@ class MillitonApp {
       layerGuid: this.nextLayerId,
       layers: this.state.layers,
       pickerRgb: hexToRgb01(this.state.color),
-      colorButtons: this.state.swatches.map((hex) => [...hexToRgb01(hex), 1.0]),
+      colorButtons: this.state.recentColors.map((hex) => [...hexToRgb01(hex), 1.0]),
       brushes: [this.makeBrush(false), this.makeBrush(true), this.makeBrush(false)],
       brushSizes: [this.state.brushSize, this.state.eraserSize, this.state.brushSize],
       gridRows: 4,

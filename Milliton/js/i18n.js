@@ -57,6 +57,10 @@ export const TRANSLATIONS = {
     bg_drag_hint: 'Arrastra desde una esquina en el lienzo.',
 
     // Brush & Color
+    lbl_recent_colors: 'Recientes',
+    lbl_palette: 'Paleta',
+    tip_palette_add: 'Agregar color actual a la paleta',
+    tip_palette_del: 'Modo quitar color (o click derecho en un color)',
     lbl_size: 'Tamaño',
     lbl_opacity: 'Opacidad',
     lbl_pressure: 'Presión',
@@ -196,6 +200,10 @@ export const TRANSLATIONS = {
     bg_cell_size: 'Cell',
     bg_drag_hint: 'Drag from one corner to the opposite corner on the canvas.',
 
+    lbl_recent_colors: 'Recent',
+    lbl_palette: 'Palette',
+    tip_palette_add: 'Add current color to palette',
+    tip_palette_del: 'Remove color mode (or right-click a swatch)',
     lbl_size: 'Size',
     lbl_opacity: 'Opacity',
     lbl_pressure: 'Pressure',
@@ -329,6 +337,10 @@ export const TRANSLATIONS = {
     bg_cell_size: 'Célula',
     bg_drag_hint: 'Arraste de um canto ao outro na tela.',
 
+    lbl_recent_colors: 'Recentes',
+    lbl_palette: 'Paleta',
+    tip_palette_add: 'Adicionar cor atual à paleta',
+    tip_palette_del: 'Modo remover cor (ou clique direito na cor)',
     lbl_size: 'Tamanho',
     lbl_opacity: 'Opacidade',
     lbl_pressure: 'Pressão',

@@ -127,7 +127,7 @@
     </section>
 
     <!-- FLOATING PANEL: BRUSH & COLOR -->
-    <section id="panel-brush" class="float-panel" data-panel="panel-brush" style="right: 12px; top: 40px; width: 230px; height: 215px;">
+    <section id="panel-brush" class="float-panel" data-panel="panel-brush" style="right: 12px; top: 40px; width: 230px; height: 280px;">
       <div class="fp-header" data-drag-handle>
         <span class="fp-title" data-i18n="panel_brush">Pincel y Color</span>
         <div class="fp-controls">
@@ -142,7 +142,20 @@
       <div class="fp-body">
         <div class="color-row">
           <input id="color-input" type="color" value="#1e293b" class="main-color-input" />
-          <div id="swatches" class="swatches"></div>
+          <div class="recent-wrap">
+            <span class="mini-label" data-i18n="lbl_recent_colors">Recientes</span>
+            <div id="recent-swatches" class="swatches recent-swatches"></div>
+          </div>
+        </div>
+        <div class="palette-wrap">
+          <div class="palette-header">
+            <span class="mini-label" data-i18n="lbl_palette">Paleta</span>
+            <div class="palette-actions">
+              <button id="btn-palette-add" class="fp-btn-text" data-i18n-title="tip_palette_add" title="Agregar color actual">+</button>
+              <button id="btn-palette-del" class="fp-btn-text" data-i18n-title="tip_palette_del" title="Quitar color (o click derecho en un color)">-</button>
+            </div>
+          </div>
+          <div id="palette-swatches" class="swatches palette-swatches"></div>
         </div>
         <div class="slider-row">
           <div class="slider-label"><span data-i18n="lbl_size">Tamaño</span><span id="val-size">8 px</span></div>
