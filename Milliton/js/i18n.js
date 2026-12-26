@@ -31,6 +31,8 @@ export const TRANSLATIONS = {
 
     // Panels
     panel_tools_short: 'Herr.',
+    lbl_color_short: 'Color',
+    lbl_grid_short: 'Grilla',
     panel_tools: 'Herramientas',
     panel_brush: 'Pincel y Color',
     panel_shapes: 'Formas',
@@ -87,6 +89,7 @@ export const TRANSLATIONS = {
     btn_sel_canvas: 'Sel. lienzo',
 
     // Selection bar
+    lbl_ratio: 'Proporción',
     sel_distort: 'Deformar',
     sel_copy: 'Copiar',
     sel_dup: 'Duplicar',
@@ -184,6 +187,8 @@ export const TRANSLATIONS = {
     drop_hint: 'Drop an .mlt file or an image here',
 
     panel_tools_short: 'Tools',
+    lbl_color_short: 'Color',
+    lbl_grid_short: 'Grid',
     panel_tools: 'Tools',
     panel_brush: 'Brush & Color',
     panel_shapes: 'Shapes',
@@ -234,6 +239,7 @@ export const TRANSLATIONS = {
     btn_ungroup: 'Ungroup',
     btn_sel_canvas: 'Sel. canvas',
 
+    lbl_ratio: 'Ratio',
     sel_distort: 'Distort',
     sel_copy: 'Copy',
     sel_dup: 'Duplicate',
@@ -328,6 +334,8 @@ export const TRANSLATIONS = {
     drop_hint: 'Solte um arquivo .mlt ou uma imagem aqui',
 
     panel_tools_short: 'Ferr.',
+    lbl_color_short: 'Cor',
+    lbl_grid_short: 'Grade',
     panel_tools: 'Ferramentas',
     panel_brush: 'Pincel e Cor',
     panel_shapes: 'Formas',
@@ -378,6 +386,7 @@ export const TRANSLATIONS = {
     btn_ungroup: 'Desagrupar',
     btn_sel_canvas: 'Sel. tela',
 
+    lbl_ratio: 'Proporção',
     sel_distort: 'Deformar',
     sel_copy: 'Copiar',
     sel_dup: 'Duplicar',

@@ -332,6 +332,8 @@ class MillitonApp {
       shapeCategory: 'paint',
       shapeFilled: false,
       shapeAngleDeg: 0,
+      mobLockShapeRatio: false,
+      mobLockSelRatio: false,
       battleGridType: 'square',
       battleGridCellSize: 60,
       battleGridCellUnit: 'px',
@@ -376,6 +378,9 @@ class MillitonApp {
     this.rotateStartAngle = 0;
     this.dragZoomStartScale = MILTON_DEFAULT_SCALE;
     this.transformCtx = null;
+    this.distortCtx = null;
+    this.activeTouches = new Map();
+    this.pinchCtx = null;
     this.smoothPos = null;
     this.needsRender = true;
 
@@ -773,6 +778,37 @@ class MillitonApp {
 
     document.getElementById('btn-undo').addEventListener('click', () => this.undo());
     document.getElementById('btn-redo').addEventListener('click', () => this.redo());
+    document.getElementById('mob-undo').addEventListener('click', () => this.undo());
+    document.getElementById('mob-redo').addEventListener('click', () => this.redo());
+
+    // Mobile adaptive dock tabs (bottom in portrait, side in landscape)
+    const mobDockBtns = Array.from(document.querySelectorAll('.mob-dock-btn'));
+    const closeAllMobPanels = () => {
+      document.querySelectorAll('.float-panel.mob-open').forEach((p) => p.classList.remove('mob-open'));
+      mobDockBtns.forEach((b) => b.classList.remove('active'));
+    };
+    mobDockBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const panel = document.getElementById(btn.dataset.mobPanel);
+        if (!panel) return;
+        const wasOpen = panel.classList.contains('mob-open');
+        closeAllMobPanels();
+        if (!wasOpen) {
+          panel.classList.remove('hidden', 'collapsed');
+          panel.classList.add('mob-open');
+          btn.classList.add('active');
+        }
+      });
+    });
+    document.querySelectorAll('.float-panel [data-close]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const panel = btn.closest('.float-panel');
+        if (panel) panel.classList.remove('mob-open');
+        mobDockBtns.forEach((b) => {
+          if (panel && b.dataset.mobPanel === panel.id) b.classList.remove('active');
+        });
+      });
+    });
     document.getElementById('btn-cut').addEventListener('click', () => this.cutSelection());
     document.getElementById('btn-copy').addEventListener('click', () => this.copySelection());
     document.getElementById('btn-paste').addEventListener('click', () => this.pasteClipboard());
@@ -884,6 +920,10 @@ class MillitonApp {
       btnShapeFill.textContent = t(this.settings.lang, this.state.shapeFilled ? 'fill_on' : 'fill_off');
       btnShapeFill.classList.toggle('active', this.state.shapeFilled);
     });
+    document.getElementById('mob-shape-ratio').addEventListener('click', (e) => {
+      this.state.mobLockShapeRatio = !this.state.mobLockShapeRatio;
+      e.currentTarget.classList.toggle('active', this.state.mobLockShapeRatio);
+    });
 
     const shapeAngleInput = document.getElementById('shape-angle');
     const setShapeAngle = (deg) => {
@@ -899,6 +939,10 @@ class MillitonApp {
     document.getElementById('btn-shape-rot-r').addEventListener('click', () => setShapeAngle(this.state.shapeAngleDeg + 15));
 
     // Selection floating bar
+    document.getElementById('mob-sel-ratio').addEventListener('click', (e) => {
+      this.state.mobLockSelRatio = !this.state.mobLockSelRatio;
+      e.currentTarget.classList.toggle('active', this.state.mobLockSelRatio);
+    });
     document.getElementById('sel-distort').addEventListener('click', () => this.toggleDistortMode());
     document.getElementById('sel-copy').addEventListener('click', () => this.copySelection());
     document.getElementById('sel-dup').addEventListener('click', () => this.duplicateSelection());
@@ -1935,6 +1979,7 @@ class MillitonApp {
     this.canvasEl.addEventListener('pointerdown', (e) => this.onPointerDown(e));
     this.canvasEl.addEventListener('pointermove', (e) => this.onPointerMove(e));
     window.addEventListener('pointerup', (e) => this.onPointerUp(e));
+    window.addEventListener('pointercancel', (e) => this.onPointerUp(e));
     this.canvasEl.addEventListener('dblclick', () => {
       if (this.state.tool === 'shape' && findShapeById(this.state.shapeId).isFreePolygon) {
         this.finishFreePolygon();
@@ -1990,7 +2035,29 @@ class MillitonApp {
   onPointerDown(e) {
     const [sx, sy] = this.getScreenPos(e);
     const [cx, cy] = screenToCanvas(this.state.view, sx, sy);
-    this.canvasEl.setPointerCapture(e.pointerId);
+    try { this.canvasEl.setPointerCapture(e.pointerId); } catch {}
+
+    // Two-finger pinch-to-zoom & pan on touchscreens
+    if (e.pointerType === 'touch') {
+      this.activeTouches.set(e.pointerId, [sx, sy]);
+      if (this.activeTouches.size === 2) {
+        // Cancel any in-progress single-finger draw/marquee
+        this.state.workingStroke = null;
+        this.state.previewStrokes = [];
+        this.state.marquee = null;
+        const pts = Array.from(this.activeTouches.values());
+        this.pointerMode = 'pinch';
+        this.pinchCtx = {
+          startDist: Math.max(10, Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1])),
+          startMid: [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2],
+          startScale: this.state.view.scale,
+          startPan: [...this.state.view.panCenter],
+        };
+        this.requestRender(false);
+        return;
+      }
+      if (this.activeTouches.size > 2) return;
+    }
 
     // Middle mouse or Space or Pan tool -> Pan
     if (e.button === 1 || this.isSpaceDown || this.state.tool === 'pan') {
@@ -2086,6 +2153,13 @@ class MillitonApp {
         const handles = this.renderer.getSelectionHandlesScreen(this.state.view, this.state.selection.bounds);
         const hitHandle = handles.find((h) => Math.hypot(h.sx - sx, h.sy - sy) <= 11);
         if (hitHandle) {
+          // Shift + corner handle -> Photoshop Free Distort!
+          const cornerMap = { nw: 0, ne: 1, se: 2, sw: 3 };
+          if (e.shiftKey && cornerMap[hitHandle.id] !== undefined && this.state.selection.strokeIds.size > 0) {
+            this.enterDistortMode();
+            this.beginDistortCorner(cornerMap[hitHandle.id], cx, cy);
+            return;
+          }
           this.beginTransform(hitHandle.id, cx, cy);
           return;
         }
@@ -2172,6 +2246,25 @@ class MillitonApp {
 
   onPointerMove(e) {
     const [sx, sy] = this.getScreenPos(e);
+    if (e.pointerType === 'touch' && this.activeTouches.has(e.pointerId)) {
+      this.activeTouches.set(e.pointerId, [sx, sy]);
+      if (this.pointerMode === 'pinch' && this.activeTouches.size === 2 && this.pinchCtx) {
+        const pts = Array.from(this.activeTouches.values());
+        const dist = Math.max(10, Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]));
+        const mid = [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2];
+        const ratio = this.pinchCtx.startDist / dist;
+        this.state.view.scale = Math.max(8, Math.min(1 << 22, this.pinchCtx.startScale * ratio));
+        const dx = mid[0] - this.pinchCtx.startMid[0];
+        const dy = mid[1] - this.pinchCtx.startMid[1];
+        const cosA = Math.cos(this.state.view.angle);
+        const sinA = Math.sin(this.state.view.angle);
+        this.state.view.panCenter[0] = this.pinchCtx.startPan[0] - (dx * cosA - dy * sinA) * this.state.view.scale;
+        this.state.view.panCenter[1] = this.pinchCtx.startPan[1] - (dy * cosA + dx * sinA) * this.state.view.scale;
+        this.updateViewStatus();
+        this.requestRender(true);
+        return;
+      }
+    }
     const [cx, cy] = screenToCanvas(this.state.view, sx, sy);
     this.state.cursorScreenPos = [sx, sy];
     this.state.hoverCanvasPos = [cx, cy];
@@ -2268,7 +2361,7 @@ class MillitonApp {
     }
 
     if (this.pointerMode === 'shape' && this.dragOriginCanvas) {
-      this.updateShapePreview(cx, cy, e.ctrlKey || e.shiftKey);
+      this.updateShapePreview(cx, cy, e.ctrlKey || this.state.mobLockShapeRatio);
       return;
     }
 
@@ -2290,7 +2383,8 @@ class MillitonApp {
     }
 
     if (this.pointerMode === 'transform' && this.transformCtx) {
-      const lockAspect = e.ctrlKey || e.shiftKey;
+      // Ctrl (or mobile Proporción toggle) locks aspect ratio; Shift on corners is reserved for Free Distort
+      const lockAspect = e.ctrlKey || this.state.mobLockSelRatio;
       this.applyTransformMove(cx, cy, lockAspect);
       this.requestRender(true);
       return;
@@ -2303,6 +2397,16 @@ class MillitonApp {
   }
 
   onPointerUp(e) {
+    if (e && e.pointerType === 'touch') {
+      this.activeTouches.delete(e.pointerId);
+      if (this.pointerMode === 'pinch') {
+        if (this.activeTouches.size < 2) {
+          this.pointerMode = null;
+          this.pinchCtx = null;
+        }
+        return;
+      }
+    }
     if (!this.pointerMode) return;
     const mode = this.pointerMode;
     this.pointerMode = null;
@@ -2844,27 +2948,33 @@ class MillitonApp {
     bar.classList.remove('hidden');
   }
 
+  enterDistortMode() {
+    if (!this.state.selection || !this.state.selection.bounds) return;
+    if (this.state.selection.distortQuad) return;
+    const b = this.state.selection.bounds;
+    const w = Math.max(1, b.maxX - b.minX);
+    const h = Math.max(1, b.maxY - b.minY);
+    const { strokes } = this.getSelectedObjects();
+    this.state.selection.distortQuad = [
+      [b.minX, b.minY], // TL
+      [b.maxX, b.minY], // TR
+      [b.maxX, b.maxY], // BR
+      [b.minX, b.maxY], // BL
+    ];
+    this.state.selection._distortBase = strokes.map(({ stroke }) => ({
+      stroke,
+      uvs: stroke.points.map(([x, y]) => [(x - b.minX) / w, (y - b.minY) / h]),
+    }));
+    this.updateSelectionBar();
+  }
+
   toggleDistortMode() {
     if (!this.state.selection || !this.state.selection.bounds) return;
     if (this.state.selection.distortQuad) {
       delete this.state.selection.distortQuad;
       delete this.state.selection._distortBase;
     } else {
-      const b = this.state.selection.bounds;
-      const w = Math.max(1, b.maxX - b.minX);
-      const h = Math.max(1, b.maxY - b.minY);
-      const { strokes } = this.getSelectedObjects();
-      this.state.selection.distortQuad = [
-        [b.minX, b.minY], // TL
-        [b.maxX, b.minY], // TR
-        [b.maxX, b.maxY], // BR
-        [b.minX, b.maxY], // BL
-      ];
-      // Store normalized (u, v) coordinates of every selected stroke point for crisp bilinear Photoshop warp
-      this.state.selection._distortBase = strokes.map(({ stroke }) => ({
-        stroke,
-        uvs: stroke.points.map(([x, y]) => [(x - b.minX) / w, (y - b.minY) / h]),
-      }));
+      this.enterDistortMode();
     }
     this.updateSelectionBar();
     this.requestRender(false);

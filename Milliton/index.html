@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Milliton</title>
-  <link rel="stylesheet" href="styles.css?v=20261226" />
+  <link rel="stylesheet" href="styles.css?v=20261226b" />
 </head>
 <body>
   <div id="app">
@@ -207,6 +207,7 @@
         <div class="shapes-footer">
           <div class="inline-row" style="margin-bottom:4px;">
             <button id="btn-shape-fill" class="flat-btn sm" data-i18n="fill_off">Relleno: Off</button>
+            <button id="mob-shape-ratio" class="flat-btn sm mob-only" data-i18n="lbl_ratio">Proporción</button>
             <div class="shape-rot-wrap">
               <span class="mini-label" data-i18n="lbl_angle">Ángulo</span>
               <button id="btn-shape-rot-l" class="fp-btn" title="-15°">
@@ -290,7 +291,8 @@
         <span id="selection-info" class="fp-title" data-i18n="panel_selection">Selección</span>
       </div>
       <div class="fp-body sel-body">
-        <button id="sel-distort" class="flat-btn" data-i18n="sel_distort" title="Deformar esquinas libremente (estilo Photoshop)">Deformar</button>
+        <button id="mob-sel-ratio" class="flat-btn mob-only" data-i18n="lbl_ratio">Proporción</button>
+        <button id="sel-distort" class="flat-btn" data-i18n="sel_distort" title="Deformar esquinas libremente (Shift+Esquina)">Deformar</button>
         <button id="sel-copy" class="flat-btn" data-i18n="sel_copy">Copiar</button>
         <button id="sel-dup" class="flat-btn" data-i18n="sel_dup">Duplicar</button>
         <button id="sel-flip-h" class="flat-btn" data-i18n="sel_flip_h">Voltear H</button>
@@ -302,6 +304,23 @@
 
     <!-- SUBTLE STATUS TOAST -->
     <div id="status-msg" class="status-toast"></div>
+
+    <!-- MOBILE ALWAYS-VISIBLE TOP CORNER UNDO / REDO -->
+    <button id="mob-undo" class="mob-corner-btn mob-undo" data-i18n-title="act_undo" title="Deshacer">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+    </button>
+    <button id="mob-redo" class="mob-corner-btn mob-redo" data-i18n-title="act_redo" title="Rehacer">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/></svg>
+    </button>
+
+    <!-- MOBILE ADAPTIVE DOCK BAR (BOTTOM IN PORTRAIT, SIDE IN LANDSCAPE) -->
+    <nav id="mobile-dock" class="mobile-dock" aria-label="Mobile Panels">
+      <button class="mob-dock-btn" data-mob-panel="panel-tools" data-i18n="panel_tools_short">Herr.</button>
+      <button class="mob-dock-btn" data-mob-panel="panel-brush" data-i18n="lbl_color_short">Color</button>
+      <button class="mob-dock-btn" data-mob-panel="panel-shapes" data-i18n="panel_shapes">Formas</button>
+      <button class="mob-dock-btn" data-mob-panel="panel-battlegrid" data-i18n="lbl_grid_short">Grilla</button>
+      <button class="mob-dock-btn" data-mob-panel="panel-layers" data-i18n="panel_layers">Capas</button>
+    </nav>
 
     <!-- BOTTOM SHORTCUTS BUTTON -->
     <button id="btn-shortcuts" class="shortcuts-pill" data-i18n="btn_shortcuts" title="Ver todos los atajos de teclado (F1)">Atajos</button>
@@ -542,6 +561,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=20261226"></script>
+  <script type="module" src="js/app.js?v=20261226b"></script>
 </body>
 </html>
