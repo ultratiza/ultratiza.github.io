@@ -2576,7 +2576,7 @@ class MillitonApp {
     if (window.showOpenFilePicker) {
       try {
         const [handle] = await window.showOpenFilePicker({
-          types: [{ description: 'Archivos Milton (.mlt)', accept: { 'application/octet-stream': ['.mlt'] } }],
+          types: [{ description: 'Archivo Milton (.mlt)', accept: { 'application/x-milton': ['.mlt'] } }],
         });
         this.fileHandle = handle;
         const file = await handle.getFile();
@@ -2719,13 +2719,13 @@ class MillitonApp {
       extensionData: extData,
     });
 
-    let savedName = this.docName.endsWith('.mlt') ? this.docName : `${this.docName}.mlt`;
+    let savedName = /\.mlt$/i.test(this.docName) ? this.docName : `${this.docName}.mlt`;
 
     if (window.showSaveFilePicker) {
       try {
         const handle = await window.showSaveFilePicker({
           suggestedName: savedName,
-          types: [{ description: 'Archivo Milton (.mlt)', accept: { 'application/octet-stream': ['.mlt'] } }],
+          types: [{ description: 'Archivo Milton (.mlt)', accept: { 'application/x-milton': ['.mlt'] } }],
         });
         this.fileHandle = handle;
         savedName = handle.name;
