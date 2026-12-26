@@ -75,6 +75,30 @@ html, body {
   font-size: 13px;
 }
 
+/* INLINE TEXT TOOL INPUT */
+.text-tool-overlay {
+  position: fixed;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-active);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  z-index: 85;
+}
+
+.text-tool-overlay input[type="text"] {
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  padding: 3px 6px;
+  font-family: var(--font);
+  font-size: 12px;
+  min-width: 170px;
+  user-select: text;
+}
+
 /* SLIM TOP MENU BAR */
 .menubar {
   position: fixed;

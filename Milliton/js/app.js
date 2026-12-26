@@ -33,6 +33,7 @@ import {
   drawExportBattleGrid,
   applyInkSaverFilter,
 } from './battlegrid.js';
+import { generateVectorTextPaths } from './vector-font.js';
 
 const SVG_ICONS = {
   eyeOn: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
@@ -851,6 +852,54 @@ class MillitonApp {
       if (e.target === aboutModal) aboutModal.classList.add('hidden');
     });
 
+    // Inline Text tool input
+    const textOverlay = document.getElementById('text-tool-overlay');
+    const textInput = document.getElementById('text-tool-input');
+    const commitText = () => {
+      const val = textInput.value;
+      textOverlay.classList.add('hidden');
+      textInput.value = '';
+      if (!val || !val.trim() || !this._textAnchorCanvas) return;
+      const fontPx = Math.max(10, Math.min(400, parseInt(document.getElementById('text-tool-size').value, 10) || 36));
+      const paths = generateVectorTextPaths(val, this._textAnchorCanvas[0], this._textAnchorCanvas[1], fontPx * this.state.view.scale);
+      if (paths.length === 0) return;
+      const layer = this.ensureActiveVectorLayer();
+      this.pushHistory();
+      const rgb = hexToRgb01(this.state.color);
+      const a = this.state.opacity;
+      const strokeRad = Math.max(1, Math.round(Math.max(1.2, this.state.brushSize * 0.45) * this.state.view.scale));
+      const brush = {
+        radius: strokeRad,
+        color: [rgb[0] * a, rgb[1] * a, rgb[2] * a, a],
+        alpha: a,
+        pressureOpacityMin: 0.0,
+        hardness: 10.0,
+      };
+      const createdIds = new Set();
+      for (const pts of paths) {
+        const s = {
+          id: this.nextStrokeId++,
+          brush: { ...brush, color: [...brush.color] },
+          flags: 0,
+          points: pts,
+          pressures: pts.map(() => 1.0),
+          layerId: layer.id,
+        };
+        s._bounds = getStrokeBounds(s);
+        layer.strokes.push(s);
+        createdIds.add(s.id);
+      }
+      this.pushRecentColor(this.state.color);
+      this.state.selection = { strokeIds: createdIds, imageLayerIds: new Set(), bounds: null };
+      this.recomputeSelectionBounds();
+      this.requestRender(true);
+    };
+    document.getElementById('text-tool-ok').addEventListener('click', commitText);
+    textInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); commitText(); }
+      else if (e.key === 'Escape') { textOverlay.classList.add('hidden'); textInput.value = ''; }
+    });
+
     // Shortcuts modal
     const scModal = document.getElementById('shortcuts-modal');
     document.getElementById('btn-shortcuts').addEventListener('click', () => {
@@ -1073,7 +1122,7 @@ class MillitonApp {
   }
 
   syncQuickSliders() {
-    const isDrawingTool = ['brush', 'eraser', 'shape', 'battlegrid', 'ruler', 'symmetry', 'bucket'].includes(this.state.tool);
+    const isDrawingTool = ['brush', 'eraser', 'shape', 'battlegrid', 'ruler', 'symmetry', 'text', 'bucket'].includes(this.state.tool);
     const sz = this.state.tool === 'eraser' ? this.state.eraserSize : this.state.brushSize;
     const op = Math.round(this.state.opacity * 100);
 
@@ -2213,6 +2262,19 @@ class MillitonApp {
 
     if (e.button !== 0) return;
 
+    // Text tool (A): open inline vector text input at click location
+    if (this.state.tool === 'text') {
+      this._textAnchorCanvas = [cx, cy];
+      const ov = document.getElementById('text-tool-overlay');
+      const inp = document.getElementById('text-tool-input');
+      ov.style.left = `${Math.max(8, Math.min(window.innerWidth - 270, e.clientX))}px`;
+      ov.style.top = `${Math.max(34, Math.min(window.innerHeight - 50, e.clientY - 16))}px`;
+      ov.classList.remove('hidden');
+      inp.value = '';
+      setTimeout(() => inp.focus(), 10);
+      return;
+    }
+
     // Bucket fill (F)
     if (this.state.tool === 'bucket') {
       this.bucketFillAt(sx, sy);
@@ -2290,7 +2352,8 @@ class MillitonApp {
         this.state.tool === 'select-lasso' ||
         this.state.tool === 'select-crop' ||
         this.state.tool === 'shape' ||
-        this.state.tool === 'battlegrid')
+        this.state.tool === 'battlegrid' ||
+        this.state.tool === 'text')
     ) {
       if (this.state.selection.distortQuad) {
         const dHandles = this.renderer.getDistortHandlesScreen(this.state.view, this.state.selection.distortQuad);
@@ -3738,6 +3801,7 @@ class MillitonApp {
       else if (k === 't') this.setTool('battlegrid');
       else if (k === 'w') this.setTool('ruler');
       else if (k === 'y') this.setTool('symmetry');
+      else if (k === 'a') this.setTool('text');
       else if (k === 'f') this.setTool('bucket');
       else if (k === 'u') this.setTool('shape');
       else if (k === 'h') this.setTool('pan');
