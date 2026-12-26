@@ -2761,12 +2761,15 @@ class MillitonApp {
       }
       const ctrl = e.ctrlKey || e.metaKey;
 
-      // Milton: Hold Shift + move mouse to resize brush/eraser/shape stroke width, anchored in place
+      // Milton: Hold Shift + move mouse to resize brush/eraser/shape/battlegrid stroke width, anchored in place
       if (
         e.key === 'Shift' &&
         !e.repeat &&
         !this.pointerMode &&
-        (this.state.tool === 'brush' || this.state.tool === 'eraser' || this.state.tool === 'shape')
+        (this.state.tool === 'brush' ||
+          this.state.tool === 'eraser' ||
+          this.state.tool === 'shape' ||
+          this.state.tool === 'battlegrid')
       ) {
         const anchor = this.state.cursorScreenPos
           ? [...this.state.cursorScreenPos]

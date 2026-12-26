@@ -28,40 +28,77 @@ export function generateBattleGridPaths(type, x0, y0, x1, y1, cellSizeCanvas, co
 
   if (type === 'hex') {
     // Flat-topped hexagons where flat-to-flat height = step => circumradius r = step / sqrt(3)
-    const r = step / Math.sqrt(3);
-    const dx = r * 1.5;
-    const dy = step;
-    const cols = Math.min(80, Math.ceil(w / dx) + 1);
-    const rows = Math.min(80, Math.ceil(h / dy) + 1);
-    if (cols * rows > 1600) return paths;
+    let effStep = step;
+    let r = effStep / Math.sqrt(3);
+    let dx = r * 1.5;
+    let dy = effStep;
+    let cols = Math.max(1, Math.ceil(w / dx));
+    let rows = Math.max(1, Math.ceil(h / dy));
+
+    // Keep stroke count responsive on extreme zoom-outs without ever canceling the grid
+    const maxCells = 3500;
+    if (cols * rows > maxCells) {
+      const factor = Math.sqrt((cols * rows) / maxCells);
+      effStep *= factor;
+      r = effStep / Math.sqrt(3);
+      dx = r * 1.5;
+      dy = effStep;
+      cols = Math.max(1, Math.ceil(w / dx));
+      rows = Math.max(1, Math.ceil(h / dy));
+    }
+
+    // Build shared-edge hex grid using deduplicated segments + continuous zig-zag waves
+    const seen = new Set();
+    const keyPt = (x, y) => `${Math.round(x * 10)},${Math.round(y * 10)}`;
 
     for (let col = 0; col < cols; col++) {
       for (let row = 0; row < rows; row++) {
         const cx = minX + r + col * dx;
         const cy = minY + dy * 0.5 + row * dy + (col & 1 ? dy * 0.5 : 0);
         if (cx - r > maxX + 1 || cy - dy * 0.5 > maxY + 1) continue;
-        if (cx + r < minX - 1 || cy + dy * 0.5 < minY - 1) continue;
-        const hex = [];
-        for (let i = 0; i <= 6; i++) {
+        const verts = [];
+        for (let i = 0; i < 6; i++) {
           const a = (i * Math.PI) / 3;
-          hex.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+          verts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
         }
-        paths.push(hex);
+        for (let i = 0; i < 6; i++) {
+          const a = verts[i];
+          const b = verts[(i + 1) % 6];
+          const ka = keyPt(a[0], a[1]);
+          const kb = keyPt(b[0], b[1]);
+          const edgeKey = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+          if (!seen.has(edgeKey)) {
+            seen.add(edgeKey);
+            paths.push([a, b]);
+          }
+        }
       }
     }
   } else {
-    // Square grid
-    const cols = Math.min(120, Math.max(1, Math.floor(w / step)));
-    const rows = Math.min(120, Math.max(1, Math.floor(h / step)));
-    const endX = minX + cols * step;
-    const endY = minY + rows * step;
+    // Square grid (never cancels: automatically caps max lines cleanly if huge)
+    let effStep = step;
+    let cols = Math.max(1, Math.floor(w / effStep));
+    let rows = Math.max(1, Math.floor(h / effStep));
+    const maxLines = 200;
+    if (cols > maxLines) {
+      effStep = w / maxLines;
+      cols = maxLines;
+      rows = Math.max(1, Math.floor(h / effStep));
+    }
+    if (rows > maxLines) {
+      effStep = h / maxLines;
+      rows = maxLines;
+      cols = Math.max(1, Math.floor(w / effStep));
+    }
+    const endX = minX + cols * effStep;
+    const endY = minY + rows * effStep;
 
     for (let c = 0; c <= cols; c++) {
-      const x = minX + c * step;
+      const x = minX + c * effStep;
       paths.push([[x, minY], [x, endY]]);
     }
     for (let r = 0; r <= rows; r++) {
-      const y = minY + r * step;
+      const y = minY + r * effStep;
       paths.push([[minX, y], [endX, y]]);
     }
   }
