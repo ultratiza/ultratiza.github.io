@@ -50,8 +50,10 @@ const SVG_ICONS = {
 
 const SETTINGS_KEY = 'milliton_settings_v1';
 const PALETTE_KEY = 'milliton_palette_v1';
+const VIEW_STATE_KEY = 'milliton_last_view_v1';
 const IDB_NAME = 'milliton_storage_v1';
 const IDB_STORE = 'kv';
+const MAX_PERSISTED_HISTORY = 10;
 
 const DEFAULT_PALETTE = [
   '#111827', '#4b5563', '#9ca3af', '#ffffff',
@@ -62,7 +64,10 @@ const DEFAULT_PALETTE = [
 
 const DEFAULT_RECENT = ['#1e293b', '#ef4444', '#22c55e', '#3b82f6', '#eab308', '#ffffff'];
 
+let _cachedDb = null;
+
 function openMillitonDb() {
+  if (_cachedDb) return Promise.resolve(_cachedDb);
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(IDB_NAME, 1);
     req.onupgradeneeded = () => {
@@ -70,7 +75,11 @@ function openMillitonDb() {
         req.result.createObjectStore(IDB_STORE);
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      _cachedDb = req.result;
+      _cachedDb.onclose = () => { _cachedDb = null; };
+      resolve(_cachedDb);
+    };
     req.onerror = () => reject(req.error);
   });
 }
@@ -84,7 +93,6 @@ async function idbSaveLastCanvas(record) {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-    db.close();
   } catch (err) {
     console.warn('No se pudo guardar último lienzo en IndexedDB:', err);
   }
@@ -93,14 +101,12 @@ async function idbSaveLastCanvas(record) {
 async function idbLoadLastCanvas() {
   try {
     const db = await openMillitonDb();
-    const res = await new Promise((resolve, reject) => {
+    return await new Promise((resolve, reject) => {
       const tx = db.transaction(IDB_STORE, 'readonly');
       const req = tx.objectStore(IDB_STORE).get('last_canvas');
       req.onsuccess = () => resolve(req.result || null);
       req.onerror = () => reject(req.error);
     });
-    db.close();
-    return res;
   } catch {
     return null;
   }
@@ -108,6 +114,7 @@ async function idbLoadLastCanvas() {
 
 async function idbClearLastCanvas() {
   try {
+    localStorage.removeItem(VIEW_STATE_KEY);
     const db = await openMillitonDb();
     await new Promise((resolve, reject) => {
       const tx = db.transaction(IDB_STORE, 'readwrite');
@@ -115,7 +122,6 @@ async function idbClearLastCanvas() {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-    db.close();
   } catch {}
 }
 const DEFAULT_SWATCHES = [
@@ -433,12 +439,44 @@ class MillitonApp {
     });
   }
 
+  saveCameraStateSync() {
+    try {
+      localStorage.setItem(
+        VIEW_STATE_KEY,
+        JSON.stringify({
+          scale: this.state.view.scale,
+          panCenter: this.state.view.panCenter,
+          angle: this.state.view.angle,
+          backgroundColor: this.state.view.backgroundColor,
+        })
+      );
+    } catch {}
+  }
+
+  restoreCameraStateSync() {
+    try {
+      const raw = localStorage.getItem(VIEW_STATE_KEY);
+      if (!raw) return;
+      const v = JSON.parse(raw);
+      if (typeof v.scale === 'number' && v.scale > 0) this.state.view.scale = v.scale;
+      if (Array.isArray(v.panCenter) && v.panCenter.length === 2) this.state.view.panCenter = v.panCenter;
+      if (typeof v.angle === 'number') this.state.view.angle = v.angle;
+      if (Array.isArray(v.backgroundColor) && v.backgroundColor.length === 3) {
+        this.state.view.backgroundColor = v.backgroundColor;
+        document.getElementById('bg-color-input').value = rgb01ToHex(v.backgroundColor);
+      }
+      this.updateViewStatus();
+      this.requestRender(true);
+    } catch {}
+  }
+
   scheduleAutoSave() {
+    this.saveCameraStateSync();
     clearTimeout(this.autoSaveTimer);
     this.autoSaveTimer = setTimeout(() => {
       this.autoSaveTimer = null;
       this.saveTempStateToIdb();
-    }, 1200);
+    }, 250);
   }
 
   saveTempStateToIdb() {
@@ -464,6 +502,8 @@ class MillitonApp {
         bytes: new Uint8Array(mltBytes),
         handle: this.fileHandle || null,
         nativeFilePath: this.nativeFilePath || null,
+        undoStack: this.undoStack.slice(-MAX_PERSISTED_HISTORY),
+        redoStack: this.redoStack.slice(-MAX_PERSISTED_HISTORY),
       });
     } catch (err) {
       console.warn('Autosave temporal falló:', err);
@@ -503,22 +543,27 @@ class MillitonApp {
       } catch {}
     }
 
-    // 2. Otherwise restore last opened/saved canvas from IndexedDB
+    // 2. Otherwise restore last opened/saved canvas + recent undo/redo history from IndexedDB
     const rec = await idbLoadLastCanvas();
-    if (!rec || !rec.bytes) return;
-    try {
-      const buf = rec.bytes instanceof Uint8Array
-        ? rec.bytes.buffer.slice(rec.bytes.byteOffset, rec.bytes.byteOffset + rec.bytes.byteLength)
-        : rec.bytes;
-      if (rec.nativeFilePath) this.nativeFilePath = rec.nativeFilePath;
-      await this.loadMltBuffer(buf, rec.name || 'Sin título.mlt', false);
-      if (rec.handle) {
-        this.fileHandle = rec.handle;
+    if (rec && rec.bytes) {
+      try {
+        const buf = rec.bytes instanceof Uint8Array
+          ? rec.bytes.buffer.slice(rec.bytes.byteOffset, rec.bytes.byteOffset + rec.bytes.byteLength)
+          : rec.bytes;
+        if (rec.nativeFilePath) this.nativeFilePath = rec.nativeFilePath;
+        await this.loadMltBuffer(buf, rec.name || 'Untitled.mlt', false);
+        if (rec.handle) {
+          this.fileHandle = rec.handle;
+        }
+        if (Array.isArray(rec.undoStack)) this.undoStack = rec.undoStack;
+        if (Array.isArray(rec.redoStack)) this.redoStack = rec.redoStack;
+        this.setStatus(`Restored: ${this.docName}`);
+      } catch (err) {
+        console.warn('No se pudo restaurar último lienzo:', err);
       }
-      this.setStatus(`Restaurado último lienzo: ${this.docName}`);
-    } catch (err) {
-      console.warn('No se pudo restaurar último lienzo:', err);
     }
+    // Restore exact last camera zoom/pan/rotation even if user zoomed/panned right before F5
+    this.restoreCameraStateSync();
   }
 
   initDesktopHeartbeat() {
@@ -1130,7 +1175,9 @@ class MillitonApp {
     });
     document.getElementById('bg-color-input').addEventListener('input', (e) => {
       this.state.view.backgroundColor = hexToRgb01(e.target.value);
-      this.requestRender();
+      this.saveCameraStateSync();
+      this.scheduleAutoSave();
+      this.requestRender(true);
     });
 
     const sliderSize = document.getElementById('slider-size');
@@ -2196,6 +2243,7 @@ class MillitonApp {
     document.getElementById('status-zoom').textContent = `${pct}%`;
     const rotBtn = document.getElementById('btn-canvas-rot-reset');
     if (rotBtn) rotBtn.textContent = `${deg}°`;
+    this.saveCameraStateSync();
   }
 
   // ==================== CANVAS POINTER INTERACTIONS ====================
@@ -2709,6 +2757,12 @@ class MillitonApp {
 
     if (mode === 'pan') {
       this.canvasEl.style.cursor = this.state.tool === 'pan' ? 'grab' : 'crosshair';
+      this.saveCameraStateSync();
+      return;
+    }
+
+    if (mode === 'rotate' || mode === 'drag-zoom') {
+      this.saveCameraStateSync();
       return;
     }
 
@@ -2729,6 +2783,7 @@ class MillitonApp {
       }
       if ((s.flags & StrokeFlag.ERASER) === 0) this.pushRecentColor(this.state.color);
       this.state.workingStroke = null;
+      this.scheduleAutoSave();
       this.requestRender(true);
       return;
     }
@@ -2752,6 +2807,7 @@ class MillitonApp {
         // Auto-select newly created shape/grid so user can immediately move, scale, rotate, or distort it!
         this.state.selection = { strokeIds: createdIds, imageLayerIds: new Set(), bounds: null };
         this.recomputeSelectionBounds();
+        this.scheduleAutoSave();
       }
       this.state.previewStrokes = [];
       this.dragOriginCanvas = null;
@@ -2762,6 +2818,7 @@ class MillitonApp {
     if (mode === 'marquee' && this.state.marquee) {
       if (this.state.marquee.crop) {
         this.finalizeCropSelection(this.state.marquee);
+        this.scheduleAutoSave();
       } else {
         this.finalizeMarqueeSelection(this.state.marquee, e.shiftKey);
       }
@@ -2773,11 +2830,13 @@ class MillitonApp {
     if (mode === 'transform') {
       this.transformCtx = null;
       this.recomputeSelectionBounds();
+      this.scheduleAutoSave();
       this.requestRender(true);
     }
     if (mode === 'distort') {
       this.distortCtx = null;
       this.recomputeSelectionBounds();
+      this.scheduleAutoSave();
       this.requestRender(true);
     }
   }
@@ -4062,11 +4121,14 @@ class MillitonApp {
     this.requestRender(true);
 
     if (persistLast) {
+      this.saveCameraStateSync();
       idbSaveLastCanvas({
         name: fileName,
         bytes: new Uint8Array(buf),
         handle: this.fileHandle || null,
         nativeFilePath: this.nativeFilePath || null,
+        undoStack: [],
+        redoStack: [],
       });
     }
 
