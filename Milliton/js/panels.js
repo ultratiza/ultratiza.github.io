@@ -8,7 +8,7 @@ export class PanelManager {
     this.panels = Array.from(document.querySelectorAll('.float-panel'));
     this.defaultRects = new Map();
 
-    // Record default CSS positions/sizes before restoring saved layout
+    // Record default CSS positions/sizes/visibility before restoring saved layout
     this.panels.forEach((p) => {
       this.defaultRects.set(p.id, {
         left: p.style.left,
@@ -17,6 +17,7 @@ export class PanelManager {
         width: p.style.width,
         height: p.style.height,
         transform: p.style.transform,
+        hidden: p.classList.contains('hidden'),
       });
     });
 
@@ -209,7 +210,8 @@ export class PanelManager {
       p.style.width = d.width;
       p.style.height = d.height;
       p.style.transform = d.transform;
-      p.classList.remove('hidden', 'collapsed');
+      p.classList.toggle('hidden', !!d.hidden);
+      p.classList.remove('collapsed');
     }
   }
 }

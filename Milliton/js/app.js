@@ -25,7 +25,7 @@ import {
   renderShapeSvg,
 } from './shapes.js';
 import { ShapeEditorModal } from './shape-editor.js';
-import { PanelManager } from './panels.js';
+import { PanelManager } from './panels.js?v=20261226d';
 import { t, getShapeLabel } from './i18n.js?v=20261226d';
 import { ToolbarManager } from './toolbar.js?v=20261226d';
 import {
