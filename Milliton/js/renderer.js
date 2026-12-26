@@ -1,0 +1,699 @@
+// Milliton - High-Performance Infinite Canvas Renderer (Milton-compatible)
+// Fixes:
+// - Un-premultiplies Milton's premultiplied brush.color (color.rgb / alpha)
+// - Handles Milton's NO_PRESSURE_INFO (-1.0f) as 1.0
+// - Prevents self-overlapping darkening on semi-transparent variable-pressure strokes
+// - Sub-pixel alpha attenuation so zoomed-out fine lines match Milton's GPU rendering
+// - Cached sceneCanvas + screen-space point LOD decimation for smooth 60 FPS on large maps
+
+import { StrokeFlag, LayerEffectType } from './mlt-format.js';
+
+export function canvasToScreen(view, cx, cy) {
+  const dx = cx - view.panCenter[0];
+  const dy = cy - view.panCenter[1];
+  const cosA = Math.cos(-view.angle);
+  const sinA = Math.sin(-view.angle);
+  return [
+    (dx * cosA - dy * sinA) / view.scale + view.zoomCenter[0],
+    (dy * cosA + dx * sinA) / view.scale + view.zoomCenter[1],
+  ];
+}
+
+export function screenToCanvas(view, sx, sy) {
+  const x = sx - view.zoomCenter[0];
+  const y = sy - view.zoomCenter[1];
+  const cosA = Math.cos(view.angle);
+  const sinA = Math.sin(view.angle);
+  return [
+    (x * cosA - y * sinA) * view.scale + view.panCenter[0],
+    (y * cosA + x * sinA) * view.scale + view.panCenter[1],
+  ];
+}
+
+export function getStrokeBounds(stroke) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const r = stroke.brush?.radius || 0;
+  const pts = stroke.points;
+  for (let i = 0; i < pts.length; i++) {
+    const x = pts[i][0];
+    const y = pts[i][1];
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+  return {
+    minX: minX - r,
+    minY: minY - r,
+    maxX: maxX + r,
+    maxY: maxY + r,
+  };
+}
+
+export function getImageLayerCorners(layer) {
+  const cx = layer.x + layer.width / 2;
+  const cy = layer.y + layer.height / 2;
+  const hw = layer.width / 2;
+  const hh = layer.height / 2;
+  const cos = Math.cos(layer.rotation || 0);
+  const sin = Math.sin(layer.rotation || 0);
+  const locals = [
+    [-hw, -hh],
+    [hw, -hh],
+    [hw, hh],
+    [-hw, hh],
+  ];
+  return locals.map(([lx, ly]) => [
+    cx + lx * cos - ly * sin,
+    cy + lx * sin + ly * cos,
+  ]);
+}
+
+export function getImageLayerBounds(layer) {
+  const corners = getImageLayerCorners(layer);
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [x, y] of corners) {
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+/**
+ * Milton stores brush.color as premultiplied RGBA: (r*a, g*a, b*a, a).
+ * Un-premultiply safely into straight RGB (0..255) and alpha (0..1).
+ */
+function unpackMiltonBrushColor(brush) {
+  const c = brush.color || [0, 0, 0, 1];
+  const rawA = c[3] !== undefined && c[3] > 0 ? c[3] : (brush.alpha ?? 1);
+  const a = Math.max(0, Math.min(1, rawA));
+  let r = c[0] ?? 0;
+  let g = c[1] ?? 0;
+  let b = c[2] ?? 0;
+  if (a > 1e-4 && a < 0.9999) {
+    r = r / a;
+    g = g / a;
+    b = b / a;
+  }
+  return {
+    r: Math.round(Math.max(0, Math.min(1, r)) * 255),
+    g: Math.round(Math.max(0, Math.min(1, g)) * 255),
+    b: Math.round(Math.max(0, Math.min(1, b)) * 255),
+    a,
+  };
+}
+
+function normPressure(p) {
+  // Milton uses NO_PRESSURE_INFO = -1.0f when no stylus pressure is recorded
+  if (p === undefined || p === null || p <= 0) return 1.0;
+  return Math.max(0.08, Math.min(1.5, p));
+}
+
+export class CanvasRenderer {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d', { alpha: false });
+    this.sceneCanvas = document.createElement('canvas');
+    this.sceneCtx = this.sceneCanvas.getContext('2d', { alpha: false });
+    this.layerCanvas = document.createElement('canvas');
+    this.layerCtx = this.layerCanvas.getContext('2d');
+    this.strokeCanvas = document.createElement('canvas');
+    this.strokeCtx = this.strokeCanvas.getContext('2d');
+
+    this.dpr = window.devicePixelRatio || 1;
+    this.width = 1280;
+    this.height = 720;
+    this.sceneDirty = true;
+  }
+
+  invalidateScene() {
+    this.sceneDirty = true;
+  }
+
+  resize(cssWidth, cssHeight) {
+    this.dpr = window.devicePixelRatio || 1;
+    this.width = Math.max(1, Math.floor(cssWidth));
+    this.height = Math.max(1, Math.floor(cssHeight));
+    const pw = Math.floor(this.width * this.dpr);
+    const ph = Math.floor(this.height * this.dpr);
+    this.canvas.width = pw;
+    this.canvas.height = ph;
+    this.sceneCanvas.width = pw;
+    this.sceneCanvas.height = ph;
+    this.layerCanvas.width = pw;
+    this.layerCanvas.height = ph;
+    this.strokeCanvas.width = pw;
+    this.strokeCanvas.height = ph;
+    this.sceneDirty = true;
+  }
+
+  getVisibleCanvasBounds(view) {
+    const corners = [
+      screenToCanvas(view, 0, 0),
+      screenToCanvas(view, this.width, 0),
+      screenToCanvas(view, this.width, this.height),
+      screenToCanvas(view, 0, this.height),
+    ];
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const [x, y] of corners) {
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+    return { minX, minY, maxX, maxY };
+  }
+
+  renderSceneToCache(state) {
+    const ctx = this.sceneCtx;
+    const { view, layers } = state;
+
+    ctx.save();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+
+    // 1. Background
+    const bg = view.backgroundColor || [1, 1, 1];
+    ctx.fillStyle = `rgb(${Math.round(bg[0] * 255)}, ${Math.round(bg[1] * 255)}, ${Math.round(bg[2] * 255)})`;
+    ctx.fillRect(0, 0, this.width, this.height);
+
+    // 2. Optional grid
+    if (state.gridEnabled) {
+      this.drawGrid(ctx, view, state.gridSize, state.gridType);
+    }
+
+    const visBounds = this.getVisibleCanvasBounds(view);
+
+    // Build map for group inheritance (visibility & alpha)
+    const byId = new Map(layers.map((l) => [l.id, l]));
+    const getEffective = (layer) => {
+      let vis = layer.visible !== false;
+      let alpha = layer.alpha ?? 1;
+      let cur = layer.parentId != null ? byId.get(layer.parentId) : null;
+      let guard = 0;
+      while (cur && guard++ < 16) {
+        if (!cur.visible) { vis = false; break; }
+        alpha *= cur.alpha ?? 1;
+        cur = cur.parentId != null ? byId.get(cur.parentId) : null;
+      }
+      return { vis, alpha };
+    };
+
+    // 3. Layers bottom-to-top
+    for (const layer of layers) {
+      if (layer.type === 'group') continue;
+      const eff = getEffective(layer);
+      if (!eff.vis || eff.alpha <= 0.001) continue;
+      if (layer.type === 'image') {
+        this.drawImageLayer(ctx, view, layer, eff.alpha);
+      } else {
+        this.drawVectorLayer(ctx, view, layer, visBounds, state, eff.alpha);
+      }
+    }
+
+    ctx.restore();
+    this.sceneDirty = false;
+  }
+
+  render(state) {
+    if (this.sceneDirty) {
+      this.renderSceneToCache(state);
+    }
+
+    const ctx = this.ctx;
+    const { view } = state;
+
+    // Fast blit of cached static scene (0.2ms!)
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this.sceneCanvas, 0, 0);
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+
+    // 4. Active drawing preview (working stroke or shape preview)
+    if (state.workingStroke && state.workingStroke.points.length > 0) {
+      this.drawStrokeOnCtx(ctx, view, state.workingStroke);
+    }
+    if (state.previewStrokes && state.previewStrokes.length > 0) {
+      for (const s of state.previewStrokes) {
+        this.drawStrokeOnCtx(ctx, view, s);
+      }
+    }
+
+    // 5. Free polygon preview
+    if (state.freePolyPoints && state.freePolyPoints.length > 0) {
+      this.drawFreePolyPreview(ctx, view, state.freePolyPoints, state.hoverCanvasPos);
+    }
+
+    // 6. Selection marquee / lasso & transform gizmo
+    if (state.marquee) {
+      this.drawMarquee(ctx, view, state.marquee);
+    }
+    if (state.selection && state.selection.bounds) {
+      this.drawSelectionGizmo(ctx, view, state.selection);
+    }
+
+    // 7. Brush cursor ring (also anchored during Shift brush/shape sizing)
+    if (state.isShiftSizing && state.shiftAnchorPos) {
+      this.drawBrushCursor(ctx, state, state.shiftAnchorPos, true);
+    } else if (state.cursorScreenPos && (state.tool === 'brush' || state.tool === 'eraser')) {
+      this.drawBrushCursor(ctx, state, state.cursorScreenPos, false);
+    }
+
+    ctx.restore();
+  }
+
+  drawGrid(ctx, view, gridSizeCanvas, gridType = 'square') {
+    const vis = this.getVisibleCanvasBounds(view);
+    let step = gridSizeCanvas;
+    while (step / view.scale < 14) step *= 2;
+    while (step / view.scale > 400) step /= 2;
+
+    const bg = view.backgroundColor || [1, 1, 1];
+    const lum = bg[0] * 0.299 + bg[1] * 0.587 + bg[2] * 0.114;
+    ctx.save();
+    ctx.strokeStyle = lum > 0.5 ? 'rgba(30, 41, 59, 0.14)' : 'rgba(226, 232, 240, 0.14)';
+    ctx.lineWidth = 1;
+
+    if (gridType === 'hex') {
+      const r = step * 0.58;
+      const dx = r * 1.5;
+      const dy = r * Math.sqrt(3);
+      const colStart = Math.floor(vis.minX / dx) - 1;
+      const colEnd = Math.ceil(vis.maxX / dx) + 1;
+      const rowStart = Math.floor(vis.minY / dy) - 1;
+      const rowEnd = Math.ceil(vis.maxY / dy) + 1;
+      if ((colEnd - colStart) * (rowEnd - rowStart) < 2500) {
+        ctx.beginPath();
+        for (let col = colStart; col <= colEnd; col++) {
+          for (let row = rowStart; row <= rowEnd; row++) {
+            const cx = col * dx;
+            const cy = row * dy + (col & 1 ? dy / 2 : 0);
+            for (let i = 0; i < 6; i++) {
+              const a = (i * Math.PI) / 3;
+              const [sx, sy] = canvasToScreen(view, cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+              if (i === 0) ctx.moveTo(sx, sy);
+              else ctx.lineTo(sx, sy);
+            }
+            ctx.closePath();
+          }
+        }
+        ctx.stroke();
+      }
+    } else {
+      const startX = Math.floor(vis.minX / step) * step;
+      const startY = Math.floor(vis.minY / step) * step;
+      ctx.beginPath();
+      for (let x = startX; x <= vis.maxX + step; x += step) {
+        const [sx0, sy0] = canvasToScreen(view, x, vis.minY - step);
+        const [sx1, sy1] = canvasToScreen(view, x, vis.maxY + step);
+        ctx.moveTo(sx0, sy0);
+        ctx.lineTo(sx1, sy1);
+      }
+      for (let y = startY; y <= vis.maxY + step; y += step) {
+        const [sx0, sy0] = canvasToScreen(view, vis.minX - step, y);
+        const [sx1, sy1] = canvasToScreen(view, vis.maxX + step, y);
+        ctx.moveTo(sx0, sy0);
+        ctx.lineTo(sx1, sy1);
+      }
+      ctx.stroke();
+    }
+
+    const [ox, oy] = canvasToScreen(view, 0, 0);
+    ctx.strokeStyle = 'rgba(104, 151, 207, 0.35)';
+    ctx.beginPath();
+    ctx.moveTo(ox - 10, oy); ctx.lineTo(ox + 10, oy);
+    ctx.moveTo(ox, oy - 10); ctx.lineTo(ox, oy + 10);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  drawImageLayer(ctx, view, layer, effectiveAlpha = null) {
+    if (!layer._img || !layer._img.complete) return;
+    const cx = layer.x + layer.width / 2;
+    const cy = layer.y + layer.height / 2;
+    const [sx, sy] = canvasToScreen(view, cx, cy);
+    const sw = layer.width / view.scale;
+    const sh = layer.height / view.scale;
+
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, effectiveAlpha ?? layer.alpha ?? 1));
+    ctx.translate(sx, sy);
+    ctx.rotate((layer.rotation || 0) - view.angle);
+    ctx.scale(layer.flipX ? -1 : 1, layer.flipY ? -1 : 1);
+    ctx.drawImage(layer._img, -sw / 2, -sh / 2, sw, sh);
+    ctx.restore();
+  }
+
+  drawVectorLayer(ctx, view, layer, visBounds, state, effectiveAlpha = null) {
+    const strokes = layer.strokes || [];
+    if (strokes.length === 0) return;
+
+    const layerAlpha = effectiveAlpha ?? layer.alpha ?? 1;
+    const hasEraser = strokes.some((s) => (s.flags & StrokeFlag.ERASER) !== 0);
+    const blurEff = (layer.effects || []).find((e) => e.type === LayerEffectType.BLUR && e.enabled);
+    const needsOffscreen = hasEraser || layerAlpha < 0.999 || !!blurEff;
+
+    const targetCtx = needsOffscreen ? this.layerCtx : ctx;
+    if (needsOffscreen) {
+      targetCtx.save();
+      targetCtx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      targetCtx.clearRect(0, 0, this.width, this.height);
+    }
+
+    const minSizeCanvas = view.scale * 0.35;
+    const selSet = state.selection?.strokeIds;
+
+    for (let i = 0; i < strokes.length; i++) {
+      const s = strokes[i];
+      if (!s._bounds) s._bounds = getStrokeBounds(s);
+      const b = s._bounds;
+      if (b.maxX < visBounds.minX || b.minX > visBounds.maxX || b.maxY < visBounds.minY || b.minY > visBounds.maxY) {
+        continue;
+      }
+      // Skip microscopic strokes when zoomed far out
+      if (b.maxX - b.minX < minSizeCanvas && b.maxY - b.minY < minSizeCanvas) {
+        continue;
+      }
+      this.drawStrokeOnCtx(targetCtx, view, s, selSet ? selSet.has(s.id) : false);
+    }
+
+    if (needsOffscreen) {
+      targetCtx.restore();
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, layerAlpha));
+      if (blurEff) {
+        const pxBlur = Math.max(0.5, Math.min(40, ((blurEff.kernelSize * blurEff.originalScale) / view.scale) * 0.25));
+        ctx.filter = `blur(${pxBlur.toFixed(1)}px)`;
+      }
+      ctx.drawImage(this.layerCanvas, 0, 0, this.width, this.height);
+      ctx.restore();
+    }
+  }
+
+  drawStrokeOnCtx(ctx, view, stroke, highlight = false) {
+    const pts = stroke.points;
+    if (!pts || pts.length === 0) return;
+
+    const isEraser = (stroke.flags & StrokeFlag.ERASER) !== 0;
+    const baseRadiusPx = (stroke.brush.radius || 1024) / view.scale;
+    const rawDiamPx = baseRadiusPx * 2;
+    if (rawDiamPx < 0.06 && !isEraser) return;
+
+    const pressures = stroke.pressures;
+    const col = unpackMiltonBrushColor(stroke.brush);
+    if (!isEraser && col.a <= 0.002) return;
+
+    // Sub-pixel alpha attenuation so zoomed-out fine strokes match Milton's GPU rendering
+    const subpixelFade = rawDiamPx < 1.0 ? Math.max(0.12, rawDiamPx) : 1.0;
+    const finalAlpha = isEraser ? 1.0 : col.a * subpixelFade;
+
+    // Precompute transform constants for fast inline projection
+    const panX = view.panCenter[0];
+    const panY = view.panCenter[1];
+    const invScale = 1 / view.scale;
+    const zcX = view.zoomCenter[0];
+    const zcY = view.zoomCenter[1];
+    const hasAngle = Math.abs(view.angle) > 1e-6;
+    const cosA = hasAngle ? Math.cos(-view.angle) : 1;
+    const sinA = hasAngle ? Math.sin(-view.angle) : 0;
+
+    // Fast LOD projection: skip intermediate points < 1.4px apart on screen
+    const screenPts = [];
+    const screenPress = [];
+    const lodSq = 1.4 * 1.4;
+    let lastSx = 1e9, lastSy = 1e9;
+    const lastIdx = pts.length - 1;
+
+    for (let i = 0; i < pts.length; i++) {
+      const dx = pts[i][0] - panX;
+      const dy = pts[i][1] - panY;
+      const sx = (hasAngle ? dx * cosA - dy * sinA : dx) * invScale + zcX;
+      const sy = (hasAngle ? dy * cosA + dx * sinA : dy) * invScale + zcY;
+      if (i === 0 || i === lastIdx || (sx - lastSx) * (sx - lastSx) + (sy - lastSy) * (sy - lastSy) >= lodSq) {
+        screenPts.push(sx, sy);
+        screenPress.push(pressures ? normPressure(pressures[i]) : 1.0);
+        lastSx = sx;
+        lastSy = sy;
+      }
+    }
+
+    const nPts = screenPress.length;
+
+    // Check if pressure varies significantly
+    let variesPressure = false;
+    if (nPts > 1 && rawDiamPx >= 1.8) {
+      const p0 = screenPress[0];
+      for (let i = 1; i < nPts; i++) {
+        if (Math.abs(screenPress[i] - p0) > 0.08) {
+          variesPressure = true;
+          break;
+        }
+      }
+    }
+
+    ctx.save();
+    if (isEraser) {
+      ctx.globalCompositeOperation = 'destination-out';
+    }
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    if (nPts === 1) {
+      ctx.fillStyle = isEraser ? 'rgba(0,0,0,1)' : `rgba(${col.r},${col.g},${col.b},${finalAlpha})`;
+      ctx.beginPath();
+      ctx.arc(screenPts[0], screenPts[1], Math.max(0.5, baseRadiusPx * screenPress[0]), 0, Math.PI * 2);
+      ctx.fill();
+    } else if (!variesPressure) {
+      ctx.strokeStyle = isEraser ? 'rgba(0,0,0,1)' : `rgba(${col.r},${col.g},${col.b},${finalAlpha})`;
+      ctx.lineWidth = Math.max(0.75, rawDiamPx * screenPress[0]);
+      ctx.beginPath();
+      ctx.moveTo(screenPts[0], screenPts[1]);
+      for (let i = 2; i < screenPts.length; i += 2) {
+        ctx.lineTo(screenPts[i], screenPts[i + 1]);
+      }
+      ctx.stroke();
+    } else if (!isEraser && finalAlpha < 0.98) {
+      // Composite variable-pressure translucent stroke ONCE via strokeCanvas so segments never self-darken!
+      const sctx = this.strokeCtx;
+      sctx.save();
+      sctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      sctx.clearRect(0, 0, this.width, this.height);
+      sctx.lineCap = 'round';
+      sctx.lineJoin = 'round';
+      sctx.strokeStyle = `rgb(${col.r},${col.g},${col.b})`;
+      this.strokeVariableSegments(sctx, screenPts, screenPress, rawDiamPx);
+      sctx.restore();
+
+      ctx.globalAlpha *= finalAlpha;
+      ctx.drawImage(this.strokeCanvas, 0, 0, this.width, this.height);
+    } else {
+      ctx.strokeStyle = isEraser ? 'rgba(0,0,0,1)' : `rgb(${col.r},${col.g},${col.b})`;
+      this.strokeVariableSegments(ctx, screenPts, screenPress, rawDiamPx);
+    }
+
+    if (highlight && !isEraser) {
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = 'rgba(104, 151, 207, 0.55)';
+      ctx.lineWidth = Math.max(2, rawDiamPx + 3);
+      ctx.beginPath();
+      ctx.moveTo(screenPts[0], screenPts[1]);
+      for (let i = 2; i < screenPts.length; i += 2) {
+        ctx.lineTo(screenPts[i], screenPts[i + 1]);
+      }
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  strokeVariableSegments(ctx, screenPts, screenPress, rawDiamPx) {
+    // Batch consecutive segments with similar quantized width to cut draw calls massively
+    let i = 1;
+    const n = screenPress.length;
+    while (i < n) {
+      const w = Math.max(0.75, Math.round(rawDiamPx * ((screenPress[i - 1] + screenPress[i]) * 0.5) * 2) / 2);
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(screenPts[(i - 1) * 2], screenPts[(i - 1) * 2 + 1]);
+      ctx.lineTo(screenPts[i * 2], screenPts[i * 2 + 1]);
+      i++;
+      while (i < n) {
+        const nw = Math.max(0.75, Math.round(rawDiamPx * ((screenPress[i - 1] + screenPress[i]) * 0.5) * 2) / 2);
+        if (Math.abs(nw - w) > 0.6) break;
+        ctx.lineTo(screenPts[i * 2], screenPts[i * 2 + 1]);
+        i++;
+      }
+      ctx.stroke();
+    }
+  }
+
+  drawFreePolyPreview(ctx, view, points, hoverPos) {
+    ctx.save();
+    ctx.strokeStyle = '#6897cf';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    points.forEach(([x, y], idx) => {
+      const [sx, sy] = canvasToScreen(view, x, y);
+      if (idx === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    });
+    if (hoverPos) {
+      const [hx, hy] = canvasToScreen(view, hoverPos[0], hoverPos[1]);
+      ctx.lineTo(hx, hy);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    points.forEach(([x, y], idx) => {
+      const [sx, sy] = canvasToScreen(view, x, y);
+      ctx.fillStyle = idx === 0 ? '#c95858' : '#6897cf';
+      ctx.beginPath();
+      ctx.arc(sx, sy, idx === 0 ? 4.5 : 3, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.restore();
+  }
+
+  drawMarquee(ctx, view, marquee) {
+    ctx.save();
+    ctx.strokeStyle = '#6897cf';
+    ctx.fillStyle = 'rgba(104, 151, 207, 0.12)';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([5, 4]);
+
+    if (marquee.type === 'lasso' && marquee.points.length > 1) {
+      ctx.beginPath();
+      marquee.points.forEach(([x, y], idx) => {
+        const [sx, sy] = canvasToScreen(view, x, y);
+        if (idx === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      });
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (marquee.type === 'rect') {
+      const corners = [
+        canvasToScreen(view, marquee.x0, marquee.y0),
+        canvasToScreen(view, marquee.x1, marquee.y0),
+        canvasToScreen(view, marquee.x1, marquee.y1),
+        canvasToScreen(view, marquee.x0, marquee.y1),
+      ];
+      ctx.beginPath();
+      ctx.moveTo(corners[0][0], corners[0][1]);
+      for (let i = 1; i < 4; i++) ctx.lineTo(corners[i][0], corners[i][1]);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  drawSelectionGizmo(ctx, view, selection) {
+    const b = selection.bounds;
+    const corners = [
+      canvasToScreen(view, b.minX, b.minY),
+      canvasToScreen(view, b.maxX, b.minY),
+      canvasToScreen(view, b.maxX, b.maxY),
+      canvasToScreen(view, b.minX, b.maxY),
+    ];
+
+    ctx.save();
+    ctx.strokeStyle = '#6897cf';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(corners[0][0], corners[0][1]);
+    for (let i = 1; i < 4; i++) ctx.lineTo(corners[i][0], corners[i][1]);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const topMid = [(corners[0][0] + corners[1][0]) / 2, (corners[0][1] + corners[1][1]) / 2];
+    const ux = corners[1][0] - corners[0][0];
+    const uy = corners[1][1] - corners[0][1];
+    const len = Math.hypot(ux, uy) || 1;
+    const rotHandle = [topMid[0] + (uy / len) * 24, topMid[1] - (ux / len) * 24];
+
+    ctx.beginPath();
+    ctx.moveTo(topMid[0], topMid[1]);
+    ctx.lineTo(rotHandle[0], rotHandle[1]);
+    ctx.stroke();
+
+    const handles = this.getSelectionHandlesScreen(view, b);
+    for (const h of handles) {
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#3b6ea5';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      if (h.id === 'rotate') {
+        ctx.arc(h.sx, h.sy, 5, 0, Math.PI * 2);
+      } else {
+        ctx.rect(h.sx - 4, h.sy - 4, 8, 8);
+      }
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  getSelectionHandlesScreen(view, b) {
+    const midX = (b.minX + b.maxX) / 2;
+    const midY = (b.minY + b.maxY) / 2;
+    const pts = [
+      { id: 'nw', c: [b.minX, b.minY] },
+      { id: 'n', c: [midX, b.minY] },
+      { id: 'ne', c: [b.maxX, b.minY] },
+      { id: 'e', c: [b.maxX, midY] },
+      { id: 'se', c: [b.maxX, b.maxY] },
+      { id: 's', c: [midX, b.maxY] },
+      { id: 'sw', c: [b.minX, b.maxY] },
+      { id: 'w', c: [b.minX, midY] },
+    ];
+    const out = pts.map((p) => {
+      const [sx, sy] = canvasToScreen(view, p.c[0], p.c[1]);
+      return { id: p.id, sx, sy, cx: p.c[0], cy: p.c[1] };
+    });
+
+    const nw = out[0], ne = out[2];
+    const topMid = [(nw.sx + ne.sx) / 2, (nw.sy + ne.sy) / 2];
+    const ux = ne.sx - nw.sx;
+    const uy = ne.sy - nw.sy;
+    const len = Math.hypot(ux, uy) || 1;
+    out.push({
+      id: 'rotate',
+      sx: topMid[0] + (uy / len) * 24,
+      sy: topMid[1] - (ux / len) * 24,
+    });
+    return out;
+  }
+
+  drawBrushCursor(ctx, state, pos, showSizeLabel = false) {
+    const [sx, sy] = pos;
+    const r = Math.max(2, state.tool === 'eraser' ? state.eraserSize : state.brushSize);
+    ctx.save();
+    ctx.strokeStyle = state.tool === 'eraser' ? '#c95858' : 'rgba(255,255,255,0.9)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(0,0,0,0.65)';
+    ctx.beginPath();
+    ctx.arc(sx, sy, r + 1, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (showSizeLabel) {
+      const label = `${Math.round(r)} px`;
+      ctx.font = '11px Segoe UI, sans-serif';
+      const tw = ctx.measureText(label).width;
+      const lx = sx - tw / 2;
+      const ly = sy + r + 15;
+      ctx.fillStyle = 'rgba(28,28,28,0.85)';
+      ctx.fillRect(lx - 4, ly - 11, tw + 8, 15);
+      ctx.fillStyle = '#e5e5e5';
+      ctx.fillText(label, lx, ly);
+    }
+    ctx.restore();
+  }
+}

@@ -11,6 +11,7 @@
             --border-primary: #00ffff;
             --border-secondary: #ff00ff;
             --border-tertiary: #2dd4bf;
+            --border-milliton: #f59e0b;
             --text-main: #e0f7fa;
             --text-muted: #607d8b;
             --font-main: 'Courier New', Courier, monospace;
@@ -89,6 +90,16 @@
             box-shadow: 0 0 20px rgba(45, 212, 191, 0.3);
         }
 
+        .btn-card.milliton {
+            border-color: var(--border-milliton);
+            box-shadow: 0 0 15px rgba(245, 158, 11, 0.1);
+        }
+
+        .btn-card.milliton:hover {
+            background: rgba(245, 158, 11, 0.1);
+            box-shadow: 0 0 20px rgba(245, 158, 11, 0.3);
+        }
+
         .title {
             font-weight: bold;
             font-size: 1.1rem;
@@ -122,6 +133,12 @@
         <a href="Otro%20krillion/index.html" class="btn-card krillion">
             <span class="title">KRILLIÓN // ES</span>
             <span class="subtitle">// ABYSSAL_DIVE_MODULE</span>
+        </a>
+
+        <!-- Apunta al index.html dentro de Milliton -->
+        <a href="Milliton/index.html" class="btn-card milliton">
+            <span class="title">MILLITON</span>
+            <span class="subtitle">// INFINITE_CANVAS_MLT</span>
         </a>
     </main>
 
