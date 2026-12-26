@@ -185,6 +185,47 @@ html, body {
   white-space: nowrap;
 }
 
+.rot-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  padding: 0 5px;
+}
+
+.mb-icon-btn,
+.mb-rot-val {
+  background: transparent;
+  border: none;
+  color: var(--text-dim);
+  font-family: var(--font);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 3px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.mb-icon-btn:hover,
+.mb-rot-val:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.shape-rot-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.num-input.xs {
+  width: 42px;
+  padding: 1px 3px;
+  font-size: 11px;
+  text-align: center;
+}
+
 /* FLOATING DETACHABLE RESIZABLE PANELS */
 .float-panel {
   position: fixed;

@@ -331,6 +331,7 @@ class MillitonApp {
       shapeId: 'rect',
       shapeCategory: 'paint',
       shapeFilled: false,
+      shapeAngleDeg: 0,
       battleGridType: 'square',
       battleGridCellSize: 60,
       battleGridCellUnit: 'px',
@@ -780,6 +781,21 @@ class MillitonApp {
 
     document.getElementById('btn-grid').addEventListener('click', () => this.cycleGrid());
     document.getElementById('btn-reset-view').addEventListener('click', () => this.resetView());
+    document.getElementById('btn-canvas-rot-l').addEventListener('click', () => {
+      this.state.view.angle -= Math.PI / 12;
+      this.updateViewStatus();
+      this.requestRender(true);
+    });
+    document.getElementById('btn-canvas-rot-r').addEventListener('click', () => {
+      this.state.view.angle += Math.PI / 12;
+      this.updateViewStatus();
+      this.requestRender(true);
+    });
+    document.getElementById('btn-canvas-rot-reset').addEventListener('click', () => {
+      this.state.view.angle = 0;
+      this.updateViewStatus();
+      this.requestRender(true);
+    });
     document.getElementById('btn-toggle-hud').addEventListener('click', () => {
       document.getElementById('app').classList.toggle('hud-hidden');
     });
@@ -855,6 +871,19 @@ class MillitonApp {
       btnShapeFill.textContent = t(this.settings.lang, this.state.shapeFilled ? 'fill_on' : 'fill_off');
       btnShapeFill.classList.toggle('active', this.state.shapeFilled);
     });
+
+    const shapeAngleInput = document.getElementById('shape-angle');
+    const setShapeAngle = (deg) => {
+      let n = Math.round(deg) % 360;
+      if (n < 0) n += 360;
+      this.state.shapeAngleDeg = n;
+      shapeAngleInput.value = String(n);
+    };
+    shapeAngleInput.addEventListener('input', () => {
+      this.state.shapeAngleDeg = parseFloat(shapeAngleInput.value) || 0;
+    });
+    document.getElementById('btn-shape-rot-l').addEventListener('click', () => setShapeAngle(this.state.shapeAngleDeg - 15));
+    document.getElementById('btn-shape-rot-r').addEventListener('click', () => setShapeAngle(this.state.shapeAngleDeg + 15));
 
     // Selection floating bar
     document.getElementById('sel-copy').addEventListener('click', () => this.copySelection());
@@ -1706,8 +1735,12 @@ class MillitonApp {
 
   updateViewStatus() {
     const pct = Math.round((MILTON_DEFAULT_SCALE / this.state.view.scale) * 100);
-    const deg = Math.round(((this.state.view.angle * 180) / Math.PI) % 360);
-    document.getElementById('status-zoom').textContent = deg ? `${pct}% (${deg}°)` : `${pct}%`;
+    let deg = Math.round(((this.state.view.angle * 180) / Math.PI) % 360);
+    if (deg < 0) deg += 360;
+    if (deg === 360) deg = 0;
+    document.getElementById('status-zoom').textContent = `${pct}%`;
+    const rotBtn = document.getElementById('btn-canvas-rot-reset');
+    if (rotBtn) rotBtn.textContent = `${deg}°`;
   }
 
   // ==================== CANVAS POINTER INTERACTIONS ====================
@@ -1733,10 +1766,23 @@ class MillitonApp {
       (e) => {
         e.preventDefault();
         const [sx, sy] = this.getScreenPos(e);
+        if (this.pointerMode === 'shape' && this.dragOriginCanvas) {
+          // Rotate active shape live while dragging it!
+          const step = e.deltaY > 0 ? 15 : -15;
+          let next = Math.round(this.state.shapeAngleDeg + step) % 360;
+          if (next < 0) next += 360;
+          this.state.shapeAngleDeg = next;
+          const inp = document.getElementById('shape-angle');
+          if (inp) inp.value = String(next);
+          if (this.state.hoverCanvasPos) {
+            this.updateShapePreview(this.state.hoverCanvasPos[0], this.state.hoverCanvasPos[1], e.ctrlKey || e.shiftKey);
+          }
+          return;
+        }
         if (e.altKey) {
           this.state.view.angle += (e.deltaY > 0 ? 1 : -1) * (Math.PI / 36);
           this.updateViewStatus();
-          this.requestRender();
+          this.requestRender(true);
         } else {
           const factor = e.deltaY > 0 ? 1.14 : 1 / 1.14;
           this.zoomAtScreenPoint(sx, sy, factor);
@@ -1999,23 +2045,7 @@ class MillitonApp {
     }
 
     if (this.pointerMode === 'shape' && this.dragOriginCanvas) {
-      const shape = findShapeById(this.state.shapeId);
-      const constrain = e.ctrlKey || e.shiftKey;
-      let paths = generateShapePaths(shape, this.dragOriginCanvas[0], this.dragOriginCanvas[1], cx, cy, constrain);
-      const brush = this.makeBrush(false);
-      if (this.state.shapeFilled) {
-        paths = generateFilledShapePaths(paths, brush.radius);
-      }
-      const layer = this.ensureActiveVectorLayer();
-      this.state.previewStrokes = paths.map((pts) => ({
-        id: -1,
-        brush,
-        flags: 0,
-        points: pts,
-        pressures: pts.map(() => 1.0),
-        layerId: layer.id,
-      }));
-      this.requestRender(false);
+      this.updateShapePreview(cx, cy, e.ctrlKey || e.shiftKey);
       return;
     }
 
@@ -2102,6 +2132,51 @@ class MillitonApp {
       this.recomputeSelectionBounds();
       this.requestRender();
     }
+  }
+
+  updateShapePreview(cx, cy, constrain) {
+    const shape = findShapeById(this.state.shapeId);
+    let paths = generateShapePaths(shape, this.dragOriginCanvas[0], this.dragOriginCanvas[1], cx, cy, constrain);
+
+    // Apply shape rotation (shapeAngleDeg) + canvas orientation alignment around shape center
+    const rad = ((this.state.shapeAngleDeg || 0) * Math.PI) / 180;
+    if (Math.abs(rad) > 1e-4 && paths.length > 0) {
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const poly of paths) {
+        for (const [px, py] of poly) {
+          if (px < minX) minX = px;
+          if (py < minY) minY = py;
+          if (px > maxX) maxX = px;
+          if (py > maxY) maxY = py;
+        }
+      }
+      const midX = (minX + maxX) / 2;
+      const midY = (minY + maxY) / 2;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      paths = paths.map((poly) =>
+        poly.map(([px, py]) => {
+          const rx = px - midX;
+          const ry = py - midY;
+          return [midX + rx * cos - ry * sin, midY + rx * sin + ry * cos];
+        })
+      );
+    }
+
+    const brush = this.makeBrush(false);
+    if (this.state.shapeFilled) {
+      paths = generateFilledShapePaths(paths, brush.radius);
+    }
+    const layer = this.ensureActiveVectorLayer();
+    this.state.previewStrokes = paths.map((pts) => ({
+      id: -1,
+      brush,
+      flags: 0,
+      points: pts,
+      pressures: pts.map(() => 1.0),
+      layerId: layer.id,
+    }));
+    this.requestRender(false);
   }
 
   finishFreePolygon() {

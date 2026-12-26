@@ -74,6 +74,10 @@ export const TRANSLATIONS = {
     tab_custom: 'Propias',
     fill_off: 'Relleno: Off',
     fill_on: 'Relleno: On',
+    lbl_angle: 'Ángulo',
+    tip_rot_left: 'Rotar lienzo -15°',
+    tip_rot_right: 'Rotar lienzo +15°',
+    tip_rot_reset: 'Restablecer rotación (0°)',
     hint_ctrl_ratio: 'Mantén Ctrl para bloquear proporción',
     shapes_empty: 'Sin formas guardadas. Usa "+ Nueva" o selecciona trazos y pulsa "Guardar forma".',
 
@@ -216,6 +220,10 @@ export const TRANSLATIONS = {
     tab_custom: 'Custom',
     fill_off: 'Fill: Off',
     fill_on: 'Fill: On',
+    lbl_angle: 'Angle',
+    tip_rot_left: 'Rotate canvas -15°',
+    tip_rot_right: 'Rotate canvas +15°',
+    tip_rot_reset: 'Reset rotation (0°)',
     hint_ctrl_ratio: 'Hold Ctrl to lock aspect ratio',
     shapes_empty: 'No custom shapes yet. Use "+ New" or select strokes and click "Save shape".',
 
@@ -353,6 +361,10 @@ export const TRANSLATIONS = {
     tab_custom: 'Próprias',
     fill_off: 'Preencher: Off',
     fill_on: 'Preencher: On',
+    lbl_angle: 'Ângulo',
+    tip_rot_left: 'Girar tela -15°',
+    tip_rot_right: 'Girar tela +15°',
+    tip_rot_reset: 'Redefinir rotação (0°)',
     hint_ctrl_ratio: 'Segure Ctrl para travar proporção',
     shapes_empty: 'Sem formas salvas. Use "+ Nova" ou selecione traços e clique em "Salvar forma".',
 
