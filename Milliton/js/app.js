@@ -13,17 +13,18 @@ import {
   screenToCanvas,
   getStrokeBounds,
   getImageLayerBounds,
-} from './renderer.js';
+} from './renderer.js?v=20261226j';
 import {
   getAllShapes,
   findShapeById,
   generateShapePaths,
   generateFilledShapePaths,
+  sampleCubicBezier,
   strokesToCustomShape,
   loadCustomShapes,
   saveCustomShapes,
   renderShapeSvg,
-} from './shapes.js';
+} from './shapes.js?v=20261226j';
 import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js?v=20261226d';
 import { t, getShapeLabel } from './i18n.js?v=20261226i';
@@ -363,6 +364,7 @@ class MillitonApp {
       workingStroke: null,
       previewStrokes: [],
       freePolyPoints: [],
+      bezierState: null, // { stage: 0|1|2, p0, c1, c2, p3 }
       hoverCanvasPos: null,
       cursorScreenPos: null,
       isShiftSizing: false,
@@ -1276,6 +1278,7 @@ class MillitonApp {
 
   setTool(tool) {
     this.finishFreePolygon();
+    this.commitBezierCurve();
 
     // Ruler & Symmetry act as interactive guides that toggle on/off and draw with brush
     if (tool === 'ruler') {
@@ -2282,7 +2285,31 @@ class MillitonApp {
       (e) => {
         e.preventDefault();
         const [sx, sy] = this.getScreenPos(e);
-        if (this.pointerMode === 'shape' && this.dragOriginCanvas) {
+        if (this.pointerMode === 'bezier' && this.state.bezierState) {
+      const bz = this.state.bezierState;
+      if (bz.stage === 0) {
+        let tx = cx, ty = cy;
+        if (e.ctrlKey || this.state.mobLockShapeRatio) {
+          const dx = cx - bz.p0[0], dy = cy - bz.p0[1];
+          const len = Math.hypot(dx, dy);
+          const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 12)) * (Math.PI / 12);
+          tx = bz.p0[0] + Math.cos(ang) * len;
+          ty = bz.p0[1] + Math.sin(ang) * len;
+        }
+        bz.p3 = [tx, ty];
+        bz.c1 = [bz.p0[0] + (tx - bz.p0[0]) / 3, bz.p0[1] + (ty - bz.p0[1]) / 3];
+        bz.c2 = [bz.p0[0] + ((tx - bz.p0[0]) * 2) / 3, bz.p0[1] + ((ty - bz.p0[1]) * 2) / 3];
+      } else if (bz.stage === 1) {
+        bz.c1 = [cx, cy];
+        bz.c2 = [cx, cy];
+      } else if (bz.stage === 2) {
+        bz.c2 = [cx, cy];
+      }
+      this.updateBezierPreview();
+      return;
+    }
+
+    if (this.pointerMode === 'shape' && this.dragOriginCanvas) {
           // Rotate active shape live while dragging it!
           const step = e.deltaY > 0 ? 15 : -15;
           let next = Math.round(this.state.shapeAngleDeg + step) % 360;
@@ -2522,6 +2549,28 @@ class MillitonApp {
     // Shapes
     if (this.state.tool === 'shape') {
       const shape = findShapeById(this.state.shapeId);
+      if (shape.isBezierCurve) {
+        if (!this.state.bezierState) {
+          // Stage 0: drag baseline P0 -> P3
+          this.state.bezierState = { stage: 0, p0: [cx, cy], c1: [cx, cy], c2: [cx, cy], p3: [cx, cy] };
+          this.pointerMode = 'bezier';
+          this.updateBezierPreview();
+          return;
+        } else if (this.state.bezierState.stage === 1) {
+          // Stage 1: click/drag first bend control point C1
+          this.state.bezierState.c1 = [cx, cy];
+          this.state.bezierState.c2 = [cx, cy];
+          this.pointerMode = 'bezier';
+          this.updateBezierPreview();
+          return;
+        } else if (this.state.bezierState.stage === 2) {
+          // Stage 2: click/drag second bend control point C2
+          this.state.bezierState.c2 = [cx, cy];
+          this.pointerMode = 'bezier';
+          this.updateBezierPreview();
+          return;
+        }
+      }
       if (shape.isFreePolygon) {
         if (this.state.freePolyPoints.length >= 3) {
           const [fx, fy] = canvasToScreen(this.state.view, this.state.freePolyPoints[0][0], this.state.freePolyPoints[0][1]);
@@ -2716,6 +2765,30 @@ class MillitonApp {
       return;
     }
 
+    if (this.pointerMode === 'bezier' && this.state.bezierState) {
+      const bz = this.state.bezierState;
+      if (bz.stage === 0) {
+        let tx = cx, ty = cy;
+        if (e.ctrlKey || this.state.mobLockShapeRatio) {
+          const dx = cx - bz.p0[0], dy = cy - bz.p0[1];
+          const len = Math.hypot(dx, dy);
+          const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 12)) * (Math.PI / 12);
+          tx = bz.p0[0] + Math.cos(ang) * len;
+          ty = bz.p0[1] + Math.sin(ang) * len;
+        }
+        bz.p3 = [tx, ty];
+        bz.c1 = [bz.p0[0] + (tx - bz.p0[0]) / 3, bz.p0[1] + (ty - bz.p0[1]) / 3];
+        bz.c2 = [bz.p0[0] + ((tx - bz.p0[0]) * 2) / 3, bz.p0[1] + ((ty - bz.p0[1]) * 2) / 3];
+      } else if (bz.stage === 1) {
+        bz.c1 = [cx, cy];
+        bz.c2 = [cx, cy];
+      } else if (bz.stage === 2) {
+        bz.c2 = [cx, cy];
+      }
+      this.updateBezierPreview();
+      return;
+    }
+
     if (this.pointerMode === 'shape' && this.dragOriginCanvas) {
       this.updateShapePreview(cx, cy, e.ctrlKey || this.state.mobLockShapeRatio);
       return;
@@ -2797,6 +2870,28 @@ class MillitonApp {
       this.state.workingStroke = null;
       this.scheduleAutoSave();
       this.requestRender(true);
+      return;
+    }
+
+    if (mode === 'bezier' && this.state.bezierState) {
+      const bz = this.state.bezierState;
+      if (bz.stage === 0) {
+        if (Math.hypot(bz.p3[0] - bz.p0[0], bz.p3[1] - bz.p0[1]) < this.state.view.scale * 3) {
+          this.state.bezierState = null;
+          this.state.previewStrokes = [];
+          this.requestRender(false);
+          return;
+        }
+        bz.stage = 1;
+        this.updateBezierPreview();
+        this.setStatus(this.settings.lang === 'en' ? 'Click/drag 1st curve bend (Enter to finish)' : 'Click/arrastra 1ª curvatura (Enter para terminar)');
+      } else if (bz.stage === 1) {
+        bz.stage = 2;
+        this.updateBezierPreview();
+        this.setStatus(this.settings.lang === 'en' ? 'Click/drag 2nd curve bend (or Enter to finish)' : 'Click/arrastra 2ª curvatura (o Enter para terminar)');
+      } else if (bz.stage === 2) {
+        this.commitBezierCurve();
+      }
       return;
     }
 
@@ -2954,6 +3049,50 @@ class MillitonApp {
       layerId: layer.id,
     }));
     this.requestRender(false);
+  }
+
+  updateBezierPreview() {
+    const bz = this.state.bezierState;
+    if (!bz) return;
+    const pts = sampleCubicBezier(bz.p0, bz.c1, bz.c2, bz.p3, 48);
+    const brush = this.makeBrush(false);
+    const layer = this.ensureActiveVectorLayer();
+    this.state.previewStrokes = [{
+      id: -1,
+      brush,
+      flags: 0,
+      points: pts,
+      pressures: pts.map(() => 1.0),
+      layerId: layer.id,
+    }];
+    this.requestRender(false);
+  }
+
+  commitBezierCurve() {
+    const bz = this.state.bezierState;
+    if (!bz) return;
+    const pts = sampleCubicBezier(bz.p0, bz.c1, bz.c2, bz.p3, 48);
+    if (pts.length >= 2) {
+      const layer = this.ensureActiveVectorLayer();
+      this.pushHistory();
+      const stroke = {
+        id: this.nextStrokeId++,
+        brush: this.makeBrush(false),
+        flags: 0,
+        points: pts,
+        pressures: pts.map(() => 1.0),
+        layerId: layer.id,
+      };
+      stroke._bounds = getStrokeBounds(stroke);
+      layer.strokes.push(stroke);
+      this.pushRecentColor(this.state.color);
+      this.state.selection = { strokeIds: new Set([stroke.id]), imageLayerIds: new Set(), bounds: null };
+      this.recomputeSelectionBounds();
+      this.scheduleAutoSave();
+    }
+    this.state.bezierState = null;
+    this.state.previewStrokes = [];
+    this.requestRender(true);
   }
 
   finishFreePolygon() {
@@ -3887,13 +4026,21 @@ class MillitonApp {
       if (e.key === 'Escape') {
         this.state.selection = null;
         this.state.freePolyPoints = [];
+        this.state.bezierState = null;
+        this.state.previewStrokes = [];
         this.updateSelectionBar();
         this.requestRender(true);
         return;
       }
-      if (e.key === 'Enter' && this.state.freePolyPoints.length > 0) {
-        this.finishFreePolygon();
-        return;
+      if (e.key === 'Enter') {
+        if (this.state.bezierState) {
+          this.commitBezierCurve();
+          return;
+        }
+        if (this.state.freePolyPoints.length > 0) {
+          this.finishFreePolygon();
+          return;
+        }
       }
 
       // Milton: Number keys 1-9, 0 set brush opacity (10% .. 100%)

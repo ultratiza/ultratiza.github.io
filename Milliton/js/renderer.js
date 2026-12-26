@@ -244,9 +244,12 @@ export class CanvasRenderer {
       }
     }
 
-    // 5. Free polygon preview
+    // 5. Free polygon & interactive Bezier curve handles
     if (state.freePolyPoints && state.freePolyPoints.length > 0) {
       this.drawFreePolyPreview(ctx, view, state.freePolyPoints, state.hoverCanvasPos);
+    }
+    if (state.bezierState) {
+      this.drawBezierHandles(ctx, view, state.bezierState);
     }
 
     // 6. Ruler & Symmetry interactive guides
@@ -542,6 +545,38 @@ export class CanvasRenderer {
       }
       ctx.stroke();
     }
+  }
+
+  drawBezierHandles(ctx, view, bz) {
+    const sp0 = canvasToScreen(view, bz.p0[0], bz.p0[1]);
+    const sp3 = canvasToScreen(view, bz.p3[0], bz.p3[1]);
+    const sc1 = canvasToScreen(view, bz.c1[0], bz.c1[1]);
+    const sc2 = canvasToScreen(view, bz.c2[0], bz.c2[1]);
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(104, 151, 207, 0.75)';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(sp0[0], sp0[1]); ctx.lineTo(sc1[0], sc1[1]);
+    ctx.moveTo(sp3[0], sp3[1]); ctx.lineTo(sc2[0], sc2[1]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const dot = (p, fill, r = 4.5) => {
+      ctx.fillStyle = fill;
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.arc(p[0], p[1], r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    };
+    dot(sp0, '#ffffff', 4);
+    dot(sp3, '#ffffff', 4);
+    dot(sc1, bz.stage === 1 ? '#e0a24b' : '#6897cf', 5.5);
+    dot(sc2, bz.stage === 2 ? '#e0a24b' : '#6897cf', 5.5);
+    ctx.restore();
   }
 
   drawFreePolyPreview(ctx, view, points, hoverPos) {

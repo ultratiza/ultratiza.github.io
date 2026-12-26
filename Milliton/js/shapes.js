@@ -66,7 +66,7 @@ export const BUILTIN_SHAPES = [
     id: 'curve',
     name: 'Curva / Arco',
     category: 'paint',
-    directional: true,
+    isBezierCurve: true,
     paths: [(() => {
       const pts = [];
       for (let i = 0; i <= 28; i++) {
@@ -77,26 +77,6 @@ export const BUILTIN_SHAPES = [
       }
       return pts;
     })()],
-    generateDirect: (x0, y0, x1, y1) => {
-      const dx = x1 - x0;
-      const dy = y1 - y0;
-      const len = Math.hypot(dx, dy) || 1;
-      const nx = -dy / len;
-      const ny = dx / len;
-      const bulge = len * 0.35;
-      const cx = (x0 + x1) / 2 + nx * bulge;
-      const cy = (y0 + y1) / 2 + ny * bulge;
-      const pts = [];
-      for (let i = 0; i <= 32; i++) {
-        const t = i / 32;
-        const u = 1 - t;
-        pts.push([
-          u * u * x0 + 2 * u * t * cx + t * t * x1,
-          u * u * y0 + 2 * u * t * cy + t * t * y1,
-        ]);
-      }
-      return [pts];
-    },
   },
   {
     id: 'rect',
@@ -556,6 +536,21 @@ export function getAllShapes() {
 
 export function findShapeById(id) {
   return getAllShapes().find((s) => s.id === id) || BUILTIN_SHAPES[2];
+}
+
+export function sampleCubicBezier(p0, c1, c2, p3, segments = 48) {
+  const pts = [];
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments;
+    const u = 1 - t;
+    const u2 = u * u, u3 = u2 * u;
+    const t2 = t * t, t3 = t2 * t;
+    pts.push([
+      u3 * p0[0] + 3 * u2 * t * c1[0] + 3 * u * t2 * c2[0] + t3 * p3[0],
+      u3 * p0[1] + 3 * u2 * t * c1[1] + 3 * u * t2 * c2[1] + t3 * p3[1],
+    ]);
+  }
+  return pts;
 }
 
 /**
