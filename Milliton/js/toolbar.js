@@ -1,6 +1,6 @@
 // Milliton - Photoshop-style Grouped Flyout Toolbar & Customizer
 
-import { t } from './i18n.js?v=20261226d';
+import { t } from './i18n.js?v=20261226f';
 
 const TOOLBAR_KEY = 'milliton_toolbar_v1';
 

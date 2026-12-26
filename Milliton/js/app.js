@@ -26,8 +26,8 @@ import {
 } from './shapes.js';
 import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js?v=20261226d';
-import { t, getShapeLabel } from './i18n.js?v=20261226d';
-import { ToolbarManager } from './toolbar.js?v=20261226d';
+import { t, getShapeLabel } from './i18n.js?v=20261226f';
+import { ToolbarManager } from './toolbar.js?v=20261226f';
 import {
   generateBattleGridPaths,
   drawExportBattleGrid,
@@ -840,6 +840,15 @@ class MillitonApp {
     });
     document.getElementById('btn-toggle-hud').addEventListener('click', () => {
       document.getElementById('app').classList.toggle('hud-hidden');
+    });
+
+    // About modal
+    const aboutModal = document.getElementById('about-modal');
+    document.getElementById('btn-about').addEventListener('click', () => aboutModal.classList.remove('hidden'));
+    document.getElementById('btn-close-about').addEventListener('click', () => aboutModal.classList.add('hidden'));
+    document.getElementById('btn-ok-about').addEventListener('click', () => aboutModal.classList.add('hidden'));
+    aboutModal.addEventListener('click', (e) => {
+      if (e.target === aboutModal) aboutModal.classList.add('hidden');
     });
 
     // Shortcuts modal
