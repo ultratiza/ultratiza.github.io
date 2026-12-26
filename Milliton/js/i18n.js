@@ -87,6 +87,7 @@ export const TRANSLATIONS = {
     btn_sel_canvas: 'Sel. lienzo',
 
     // Selection bar
+    sel_distort: 'Deformar',
     sel_copy: 'Copiar',
     sel_dup: 'Duplicar',
     sel_flip_h: 'Voltear H',
@@ -231,6 +232,7 @@ export const TRANSLATIONS = {
     btn_ungroup: 'Ungroup',
     btn_sel_canvas: 'Sel. canvas',
 
+    sel_distort: 'Distort',
     sel_copy: 'Copy',
     sel_dup: 'Duplicate',
     sel_flip_h: 'Flip H',
@@ -372,6 +374,7 @@ export const TRANSLATIONS = {
     btn_ungroup: 'Desagrupar',
     btn_sel_canvas: 'Sel. tela',
 
+    sel_distort: 'Deformar',
     sel_copy: 'Copiar',
     sel_dup: 'Duplicar',
     sel_flip_h: 'Inverter H',

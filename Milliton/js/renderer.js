@@ -254,7 +254,11 @@ export class CanvasRenderer {
       this.drawMarquee(ctx, view, state.marquee);
     }
     if (state.selection && state.selection.bounds) {
-      this.drawSelectionGizmo(ctx, view, state.selection);
+      if (state.selection.distortQuad) {
+        this.drawDistortGizmo(ctx, view, state.selection.distortQuad);
+      } else {
+        this.drawSelectionGizmo(ctx, view, state.selection);
+      }
     }
 
     // 7. Brush cursor ring (also anchored during Shift brush/shape sizing)
@@ -591,6 +595,52 @@ export class CanvasRenderer {
       ctx.stroke();
     }
     ctx.restore();
+  }
+
+  drawDistortGizmo(ctx, view, quad) {
+    const sc = quad.map(([x, y]) => canvasToScreen(view, x, y));
+    ctx.save();
+    ctx.strokeStyle = '#e0a24b';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(sc[0][0], sc[0][1]);
+    for (let i = 1; i < 4; i++) ctx.lineTo(sc[i][0], sc[i][1]);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Draw subtle interior cross-grid lines so warp feels like Photoshop Free Distort
+    ctx.strokeStyle = 'rgba(224, 162, 75, 0.32)';
+    ctx.lineWidth = 1;
+    const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    ctx.beginPath();
+    const topM = lerp(sc[0], sc[1], 0.5);
+    const botM = lerp(sc[3], sc[2], 0.5);
+    const leftM = lerp(sc[0], sc[3], 0.5);
+    const rightM = lerp(sc[1], sc[2], 0.5);
+    ctx.moveTo(topM[0], topM[1]); ctx.lineTo(botM[0], botM[1]);
+    ctx.moveTo(leftM[0], leftM[1]); ctx.lineTo(rightM[0], rightM[1]);
+    ctx.stroke();
+
+    // 4 free-distort corner handles
+    for (let i = 0; i < 4; i++) {
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#d97706';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.rect(sc[i][0] - 5, sc[i][1] - 5, 10, 10);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  getDistortHandlesScreen(view, quad) {
+    return quad.map(([cx, cy], idx) => {
+      const [sx, sy] = canvasToScreen(view, cx, cy);
+      return { id: `distort_${idx}`, index: idx, sx, sy, cx, cy };
+    });
   }
 
   drawSelectionGizmo(ctx, view, selection) {

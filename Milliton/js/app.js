@@ -886,6 +886,7 @@ class MillitonApp {
     document.getElementById('btn-shape-rot-r').addEventListener('click', () => setShapeAngle(this.state.shapeAngleDeg + 15));
 
     // Selection floating bar
+    document.getElementById('sel-distort').addEventListener('click', () => this.toggleDistortMode());
     document.getElementById('sel-copy').addEventListener('click', () => this.copySelection());
     document.getElementById('sel-dup').addEventListener('click', () => this.duplicateSelection());
     document.getElementById('sel-flip-h').addEventListener('click', () => this.flipSelection(true, false));
@@ -1880,6 +1881,48 @@ class MillitonApp {
       return;
     }
 
+    // Allow grabbing active selection handles (rotate, scale, distort, move) even while in shape/battlegrid tools!
+    if (
+      this.state.selection &&
+      this.state.selection.bounds &&
+      (this.state.tool === 'select-rect' ||
+        this.state.tool === 'select-lasso' ||
+        this.state.tool === 'select-crop' ||
+        this.state.tool === 'shape' ||
+        this.state.tool === 'battlegrid')
+    ) {
+      if (this.state.selection.distortQuad) {
+        const dHandles = this.renderer.getDistortHandlesScreen(this.state.view, this.state.selection.distortQuad);
+        const hitD = dHandles.find((h) => Math.hypot(h.sx - sx, h.sy - sy) <= 11);
+        if (hitD) {
+          this.beginDistortCorner(hitD.index, cx, cy);
+          return;
+        }
+        if (pointInPolygon(cx, cy, this.state.selection.distortQuad)) {
+          this.beginTransform('move', cx, cy);
+          return;
+        }
+      } else {
+        const handles = this.renderer.getSelectionHandlesScreen(this.state.view, this.state.selection.bounds);
+        const hitHandle = handles.find((h) => Math.hypot(h.sx - sx, h.sy - sy) <= 11);
+        if (hitHandle) {
+          this.beginTransform(hitHandle.id, cx, cy);
+          return;
+        }
+        const b = this.state.selection.bounds;
+        if (cx >= b.minX && cx <= b.maxX && cy >= b.minY && cy <= b.maxY) {
+          this.beginTransform('move', cx, cy);
+          return;
+        }
+      }
+      // Clicked outside active selection while in shape/battlegrid -> deselect and start new shape
+      if (this.state.tool === 'shape' || this.state.tool === 'battlegrid') {
+        this.state.selection = null;
+        this.updateSelectionBar();
+        this.requestRender(true);
+      }
+    }
+
     // Battle Grid tool (drag corner-to-corner)
     if (this.state.tool === 'battlegrid') {
       this.pointerMode = 'battlegrid';
@@ -2060,6 +2103,12 @@ class MillitonApp {
       return;
     }
 
+    if (this.pointerMode === 'distort' && this.distortCtx) {
+      this.applyDistortCornerMove(cx, cy);
+      this.requestRender(true);
+      return;
+    }
+
     if (this.pointerMode === 'transform' && this.transformCtx) {
       const lockAspect = e.ctrlKey || e.shiftKey;
       this.applyTransformMove(cx, cy, lockAspect);
@@ -2099,6 +2148,7 @@ class MillitonApp {
       if (this.state.previewStrokes.length > 0) {
         const layer = this.ensureActiveVectorLayer();
         this.pushHistory();
+        const createdIds = new Set();
         for (const ps of this.state.previewStrokes) {
           const stroke = {
             ...ps,
@@ -2107,12 +2157,16 @@ class MillitonApp {
           };
           stroke._bounds = getStrokeBounds(stroke);
           layer.strokes.push(stroke);
+          createdIds.add(stroke.id);
         }
         this.pushRecentColor(this.state.color);
+        // Auto-select newly created shape/grid so user can immediately move, scale, rotate, or distort it!
+        this.state.selection = { strokeIds: createdIds, imageLayerIds: new Set(), bounds: null };
+        this.recomputeSelectionBounds();
       }
       this.state.previewStrokes = [];
       this.dragOriginCanvas = null;
-      this.requestRender();
+      this.requestRender(true);
       return;
     }
 
@@ -2130,7 +2184,12 @@ class MillitonApp {
     if (mode === 'transform') {
       this.transformCtx = null;
       this.recomputeSelectionBounds();
-      this.requestRender();
+      this.requestRender(true);
+    }
+    if (mode === 'distort') {
+      this.distortCtx = null;
+      this.recomputeSelectionBounds();
+      this.requestRender(true);
     }
   }
 
@@ -2189,6 +2248,7 @@ class MillitonApp {
         const closed = [...paths[0], [...paths[0][0]]];
         paths = generateFilledShapePaths([closed], brush.radius);
       }
+      const createdIds = new Set();
       for (const pts of paths) {
         const stroke = {
           id: this.nextStrokeId++,
@@ -2200,7 +2260,10 @@ class MillitonApp {
         };
         stroke._bounds = getStrokeBounds(stroke);
         layer.strokes.push(stroke);
+        createdIds.add(stroke.id);
       }
+      this.state.selection = { strokeIds: createdIds, imageLayerIds: new Set(), bounds: null };
+      this.recomputeSelectionBounds();
     }
     this.state.freePolyPoints = [];
     this.requestRender(true);
@@ -2593,7 +2656,65 @@ class MillitonApp {
     if (ic > 0) parts.push(`${ic} imagen${ic > 1 ? 'es' : ''}`);
     document.getElementById('selection-info').textContent = parts.join(' + ');
     document.getElementById('sel-to-shape').classList.toggle('hidden', sc === 0);
+    const btnDist = document.getElementById('sel-distort');
+    if (btnDist) {
+      btnDist.classList.toggle('hidden', sc === 0);
+      btnDist.classList.toggle('active', !!this.state.selection.distortQuad);
+    }
     bar.classList.remove('hidden');
+  }
+
+  toggleDistortMode() {
+    if (!this.state.selection || !this.state.selection.bounds) return;
+    if (this.state.selection.distortQuad) {
+      delete this.state.selection.distortQuad;
+      delete this.state.selection._distortBase;
+    } else {
+      const b = this.state.selection.bounds;
+      const w = Math.max(1, b.maxX - b.minX);
+      const h = Math.max(1, b.maxY - b.minY);
+      const { strokes } = this.getSelectedObjects();
+      this.state.selection.distortQuad = [
+        [b.minX, b.minY], // TL
+        [b.maxX, b.minY], // TR
+        [b.maxX, b.maxY], // BR
+        [b.minX, b.maxY], // BL
+      ];
+      // Store normalized (u, v) coordinates of every selected stroke point for crisp bilinear Photoshop warp
+      this.state.selection._distortBase = strokes.map(({ stroke }) => ({
+        stroke,
+        uvs: stroke.points.map(([x, y]) => [(x - b.minX) / w, (y - b.minY) / h]),
+      }));
+    }
+    this.updateSelectionBar();
+    this.requestRender(false);
+  }
+
+  beginDistortCorner(cornerIndex, cx, cy) {
+    this.pushHistory();
+    this.pointerMode = 'distort';
+    this.distortCtx = { cornerIndex, startX: cx, startY: cy };
+  }
+
+  applyDistortCornerMove(cx, cy) {
+    const sel = this.state.selection;
+    if (!sel || !sel.distortQuad || !sel._distortBase || !this.distortCtx) return;
+    sel.distortQuad[this.distortCtx.cornerIndex] = [cx, cy];
+    const [tl, tr, br, bl] = sel.distortQuad;
+
+    for (const item of sel._distortBase) {
+      item.stroke.points = item.uvs.map(([u, v]) => {
+        const w00 = (1 - u) * (1 - v);
+        const w10 = u * (1 - v);
+        const w11 = u * v;
+        const w01 = (1 - u) * v;
+        return [
+          w00 * tl[0] + w10 * tr[0] + w11 * br[0] + w01 * bl[0],
+          w00 * tl[1] + w10 * tr[1] + w11 * br[1] + w01 * bl[1],
+        ];
+      });
+      item.stroke._bounds = getStrokeBounds(item.stroke);
+    }
   }
 
   beginTransform(handleId, cx, cy) {
@@ -2607,6 +2728,9 @@ class MillitonApp {
       startX: cx,
       startY: cy,
       origBounds: b,
+      origQuad: this.state.selection.distortQuad
+        ? this.state.selection.distortQuad.map((p) => [p[0], p[1]])
+        : null,
       centerX: (b.minX + b.maxX) / 2,
       centerY: (b.minY + b.maxY) / 2,
       startAngle: Math.atan2(cy - (b.minY + b.maxY) / 2, cx - (b.minX + b.maxX) / 2),
@@ -2640,6 +2764,9 @@ class MillitonApp {
       for (const oi of t.origImages) {
         oi.layer.x = oi.x + dx;
         oi.layer.y = oi.y + dy;
+      }
+      if (this.state.selection.distortQuad && t.origQuad) {
+        this.state.selection.distortQuad = t.origQuad.map(([x, y]) => [x + dx, y + dy]);
       }
       this.state.selection.bounds = {
         minX: t.origBounds.minX + dx,
