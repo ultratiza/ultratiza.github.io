@@ -1,5 +1,7 @@
 # Milliton
 
+![Milliton Demo](assets/demo.gif)
+
 Aplicación de lienzo infinito inspirada en **Milton** (`serge-rgb/milton`), compatible con archivos `.mlt` (v1–v10), que agrega herramientas de selección, copiar/pegar, formas predefinidas, creador de formas propias e importación de imágenes como capas separadas.
 
 ## Ejecución
