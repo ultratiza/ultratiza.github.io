@@ -40,6 +40,65 @@ const SVG_ICONS = {
 };
 
 const SETTINGS_KEY = 'milliton_settings_v1';
+const IDB_NAME = 'milliton_storage_v1';
+const IDB_STORE = 'kv';
+
+function openMillitonDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(IDB_STORE)) {
+        req.result.createObjectStore(IDB_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbSaveLastCanvas(record) {
+  try {
+    const db = await openMillitonDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(record, 'last_canvas');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch (err) {
+    console.warn('No se pudo guardar último lienzo en IndexedDB:', err);
+  }
+}
+
+async function idbLoadLastCanvas() {
+  try {
+    const db = await openMillitonDb();
+    const res = await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get('last_canvas');
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return res;
+  } catch {
+    return null;
+  }
+}
+
+async function idbClearLastCanvas() {
+  try {
+    const db = await openMillitonDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).delete('last_canvas');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {}
+}
 const DEFAULT_SWATCHES = [
   '#1e293b', '#ffffff', '#ef4444', '#f97316', '#eab308', '#22c55e',
   '#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899', '#78350f', '#64748b',
@@ -316,6 +375,24 @@ class MillitonApp {
     this.renderShapesGrid();
     this.renderLayersList();
     this.startLoop();
+    this.restoreLastCanvas();
+  }
+
+  async restoreLastCanvas() {
+    const rec = await idbLoadLastCanvas();
+    if (!rec || !rec.bytes) return;
+    try {
+      const buf = rec.bytes instanceof Uint8Array
+        ? rec.bytes.buffer.slice(rec.bytes.byteOffset, rec.bytes.byteOffset + rec.bytes.byteLength)
+        : rec.bytes;
+      await this.loadMltBuffer(buf, rec.name || 'Sin título.mlt', false);
+      if (rec.handle) {
+        this.fileHandle = rec.handle;
+      }
+      this.setStatus(`Restaurado último lienzo: ${this.docName}`);
+    } catch (err) {
+      console.warn('No se pudo restaurar último lienzo:', err);
+    }
   }
 
   initDesktopHeartbeat() {
@@ -521,15 +598,37 @@ class MillitonApp {
     // Topbar
     document.getElementById('btn-new').addEventListener('click', () => {
       if (confirm('¿Crear un lienzo nuevo? Se perderán los cambios no guardados.')) {
+        idbClearLastCanvas();
         this.initNewDocument(false);
         this.setStatus('Nuevo lienzo creado.');
       }
     });
     document.getElementById('btn-open').addEventListener('click', () => this.openMltDialog());
-    document.getElementById('btn-save').addEventListener('click', () => this.saveMltDialog());
-    document.getElementById('btn-export-png').addEventListener('click', () => this.exportPng());
+    document.getElementById('btn-save').addEventListener('click', () => this.saveMltDialog(false));
+    document.getElementById('btn-save-as').addEventListener('click', () => this.saveMltDialog(true));
+    document.getElementById('btn-export-png').addEventListener('click', () => this.openExportPngModal());
     document.getElementById('btn-import-img').addEventListener('click', () => {
       document.getElementById('file-import-img').click();
+    });
+
+    // Export PNG modal
+    const pngModal = document.getElementById('export-png-modal');
+    const pngW = document.getElementById('png-width');
+    const pngH = document.getElementById('png-height');
+    document.getElementById('btn-close-export-png').addEventListener('click', () => pngModal.classList.add('hidden'));
+    pngModal.querySelectorAll('[data-png-scale]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mult = parseInt(btn.dataset.pngScale, 10) || 1;
+        pngW.value = Math.min(16384, Math.round(this.renderer.width * mult));
+        pngH.value = Math.min(16384, Math.round(this.renderer.height * mult));
+      });
+    });
+    document.getElementById('btn-confirm-export-png').addEventListener('click', () => {
+      const w = Math.max(64, Math.min(16384, parseInt(pngW.value, 10) || this.renderer.width));
+      const h = Math.max(64, Math.min(16384, parseInt(pngH.value, 10) || this.renderer.height));
+      const transparent = document.getElementById('png-transparent').checked;
+      pngModal.classList.add('hidden');
+      this.exportPng(w, h, transparent);
     });
 
     document.getElementById('btn-undo').addEventListener('click', () => this.undo());
@@ -2393,7 +2492,7 @@ class MillitonApp {
         if (lk === 'x') { e.preventDefault(); this.cutSelection(); return; }
         if (lk === 'd') { e.preventDefault(); this.duplicateSelection(); return; }
         if (lk === 'g') { e.preventDefault(); this.groupSelectedLayers(); return; }
-        if (lk === 's') { e.preventDefault(); this.saveMltDialog(); return; }
+        if (lk === 's') { e.preventDefault(); this.saveMltDialog(e.shiftKey); return; }
         if (lk === 'o') { e.preventDefault(); this.openMltDialog(); return; }
         if (lk === 'n') {
           e.preventDefault();
@@ -2402,7 +2501,7 @@ class MillitonApp {
           }
           return;
         }
-        if (lk === 'e') { e.preventDefault(); this.exportPng(); return; }
+        if (lk === 'e') { e.preventDefault(); this.openExportPngModal(); return; }
         if (lk === '0') { e.preventDefault(); this.resetView(); return; }
         if (e.key === '=' || e.key === '+') {
           e.preventDefault();
@@ -2592,61 +2691,74 @@ class MillitonApp {
   async loadMltFile(file) {
     try {
       const buf = await file.arrayBuffer();
-      const doc = parseMlt(buf);
-      this.docName = file.name;
-      document.getElementById('doc-name').textContent = this.docName;
-
-      this.state.view = {
-        ...doc.view,
-        screenSize: [this.renderer.width, this.renderer.height],
-        zoomCenter: [this.renderer.width / 2, this.renderer.height / 2],
-      };
-      document.getElementById('bg-color-input').value = rgb01ToHex(doc.view.backgroundColor);
-
-      this.state.layers = doc.layers;
-      let maxId = doc.layerGuid || 1;
-      let maxStrokeId = 1;
-      for (const l of this.state.layers) {
-        if (l.id >= maxId) maxId = l.id + 1;
-        for (const s of l.strokes || []) {
-          if (s.id >= maxStrokeId) maxStrokeId = s.id + 1;
-        }
-      }
-
-      // Restore embedded Milliton image layers if present
-      if (doc.extension) {
-        this.applyExtensionData(doc.extension);
-        for (const l of this.state.layers) {
-          if (l.id >= maxId) maxId = l.id + 1;
-        }
-      }
-
-      this.nextLayerId = maxId;
-      this.nextStrokeId = maxStrokeId;
-      this.state.activeLayerId =
-        this.state.layers.find((l) => l.id === doc.view.workingLayerId)?.id || this.state.layers[0]?.id || 1;
-      this.state.selectedLayerIds = new Set([this.state.activeLayerId]);
-
-      if (doc.colorButtons && doc.colorButtons.length > 0) {
-        this.state.swatches = doc.colorButtons.slice(0, 12).map((rgba) => rgb01ToHex(rgba));
-        this.renderSwatches();
-      }
-
-      this.state.selection = null;
-      this.undoStack = [];
-      this.redoStack = [];
-      this.updateSelectionBar();
-      this.updateViewStatus();
-      this.renderLayersList();
-      this.requestRender();
-      this.setStatus(
-        `Abierto ${file.name} (Milton v${doc.version}, ${this.state.layers.length} capa(s)${
-          doc.extension ? ' + imágenes Milliton' : ''
-        }).`
-      );
+      await this.loadMltBuffer(buf, file.name, true);
     } catch (err) {
       alert('No se pudo abrir el archivo .mlt:\n' + err.message);
     }
+  }
+
+  async loadMltBuffer(buf, fileName, persistLast = true) {
+    const doc = parseMlt(buf);
+    this.docName = fileName;
+    document.getElementById('doc-name').textContent = this.docName;
+
+    this.state.view = {
+      ...doc.view,
+      screenSize: [this.renderer.width, this.renderer.height],
+      zoomCenter: [this.renderer.width / 2, this.renderer.height / 2],
+    };
+    document.getElementById('bg-color-input').value = rgb01ToHex(doc.view.backgroundColor);
+
+    this.state.layers = doc.layers;
+    let maxId = doc.layerGuid || 1;
+    let maxStrokeId = 1;
+    for (const l of this.state.layers) {
+      if (l.id >= maxId) maxId = l.id + 1;
+      for (const s of l.strokes || []) {
+        if (s.id >= maxStrokeId) maxStrokeId = s.id + 1;
+      }
+    }
+
+    // Restore embedded Milliton image layers & groups if present
+    if (doc.extension) {
+      this.applyExtensionData(doc.extension);
+      for (const l of this.state.layers) {
+        if (l.id >= maxId) maxId = l.id + 1;
+      }
+    }
+
+    this.nextLayerId = maxId;
+    this.nextStrokeId = maxStrokeId;
+    this.state.activeLayerId =
+      this.state.layers.find((l) => l.id === doc.view.workingLayerId)?.id || this.state.layers[0]?.id || 1;
+    this.state.selectedLayerIds = new Set([this.state.activeLayerId]);
+
+    if (doc.colorButtons && doc.colorButtons.length > 0) {
+      this.state.swatches = doc.colorButtons.slice(0, 12).map((rgba) => rgb01ToHex(rgba));
+      this.renderSwatches();
+    }
+
+    this.state.selection = null;
+    this.undoStack = [];
+    this.redoStack = [];
+    this.updateSelectionBar();
+    this.updateViewStatus();
+    this.renderLayersList();
+    this.requestRender(true);
+
+    if (persistLast) {
+      idbSaveLastCanvas({
+        name: fileName,
+        bytes: new Uint8Array(buf),
+        handle: this.fileHandle || null,
+      });
+    }
+
+    this.setStatus(
+      `Abierto ${fileName} (Milton v${doc.version}, ${this.state.layers.length} capa(s)${
+        doc.extension ? ' + extensión Milliton' : ''
+      }).`
+    );
   }
 
   applyExtensionData(ext) {
@@ -2698,7 +2810,7 @@ class MillitonApp {
     }
   }
 
-  async saveMltDialog() {
+  async saveMltDialog(forceSaveAs = false) {
     const extData = this.settings.saveImages ? buildMillitonExtension(this.state.layers) : null;
     const embedExt = this.settings.saveImages && this.settings.saveMode === 'embedded';
 
@@ -2721,26 +2833,59 @@ class MillitonApp {
 
     let savedName = /\.mlt$/i.test(this.docName) ? this.docName : `${this.docName}.mlt`;
 
-    if (window.showSaveFilePicker) {
+    // Direct overwrite when Ctrl+S is pressed and we already have an open/saved file handle
+    if (!forceSaveAs && this.fileHandle && this.fileHandle.createWritable) {
       try {
-        const handle = await window.showSaveFilePicker({
-          suggestedName: savedName,
-          types: [{ description: 'Archivo Milton (.mlt)', accept: { 'application/x-milton': ['.mlt'] } }],
-        });
-        this.fileHandle = handle;
-        savedName = handle.name;
-        this.docName = savedName;
-        document.getElementById('doc-name').textContent = this.docName;
-        const writable = await handle.createWritable();
-        await writable.write(mltBytes);
-        await writable.close();
+        if (this.fileHandle.queryPermission) {
+          const perm = await this.fileHandle.queryPermission({ mode: 'readwrite' });
+          if (perm !== 'granted' && this.fileHandle.requestPermission) {
+            const req = await this.fileHandle.requestPermission({ mode: 'readwrite' });
+            if (req !== 'granted') forceSaveAs = true;
+          }
+        }
+        if (!forceSaveAs) {
+          const writable = await this.fileHandle.createWritable();
+          await writable.write(mltBytes);
+          await writable.close();
+          savedName = this.fileHandle.name || savedName;
+          this.docName = savedName;
+          document.getElementById('doc-name').textContent = this.docName;
+        }
       } catch (err) {
         if (err.name === 'AbortError') return;
+        forceSaveAs = true;
+      }
+    }
+
+    if (forceSaveAs || !this.fileHandle || !this.fileHandle.createWritable) {
+      if (window.showSaveFilePicker) {
+        try {
+          const handle = await window.showSaveFilePicker({
+            suggestedName: savedName,
+            types: [{ description: 'Archivo Milton (.mlt)', accept: { 'application/x-milton': ['.mlt'] } }],
+          });
+          this.fileHandle = handle;
+          savedName = handle.name;
+          this.docName = savedName;
+          document.getElementById('doc-name').textContent = this.docName;
+          const writable = await handle.createWritable();
+          await writable.write(mltBytes);
+          await writable.close();
+        } catch (err) {
+          if (err.name === 'AbortError') return;
+          this.downloadBlob(new Blob([mltBytes], { type: 'application/octet-stream' }), savedName);
+        }
+      } else {
         this.downloadBlob(new Blob([mltBytes], { type: 'application/octet-stream' }), savedName);
       }
-    } else {
-      this.downloadBlob(new Blob([mltBytes], { type: 'application/octet-stream' }), savedName);
     }
+
+    // Remember last saved canvas in IndexedDB for automatic reopen
+    idbSaveLastCanvas({
+      name: savedName,
+      bytes: new Uint8Array(mltBytes),
+      handle: this.fileHandle || null,
+    });
 
     // If sidecar mode is active and there are image layers, also save the sidecar JSON
     if (this.settings.saveImages && this.settings.saveMode === 'sidecar' && extData) {
@@ -2765,22 +2910,56 @@ class MillitonApp {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  exportPng() {
-    // Render clean frame without selection gizmos/cursor
-    const savedSel = this.state.selection;
-    const savedCur = this.state.cursorScreenPos;
-    this.state.selection = null;
-    this.state.cursorScreenPos = null;
-    this.renderer.render(this.state);
-    this.canvasEl.toBlob((blob) => {
+  openExportPngModal() {
+    document.getElementById('png-width').value = Math.round(this.renderer.width);
+    document.getElementById('png-height').value = Math.round(this.renderer.height);
+    document.getElementById('export-png-modal').classList.remove('hidden');
+  }
+
+  exportPng(width = this.renderer.width, height = this.renderer.height, transparentBg = false) {
+    // Render crisp vector output at the exact requested resolution
+    const outCanvas = document.createElement('canvas');
+    const expRenderer = new CanvasRenderer(outCanvas);
+    expRenderer.dpr = 1;
+    expRenderer.width = width;
+    expRenderer.height = height;
+    outCanvas.width = width;
+    outCanvas.height = height;
+    expRenderer.sceneCanvas.width = width;
+    expRenderer.sceneCanvas.height = height;
+    expRenderer.sceneCtx = expRenderer.sceneCanvas.getContext('2d', { alpha: true });
+    expRenderer.layerCanvas.width = width;
+    expRenderer.layerCanvas.height = height;
+    expRenderer.strokeCanvas.width = width;
+    expRenderer.strokeCanvas.height = height;
+
+    const scaleFactor = Math.min(width / this.renderer.width, height / this.renderer.height);
+    const exportView = {
+      ...this.state.view,
+      screenSize: [width, height],
+      zoomCenter: [width / 2, height / 2],
+      scale: this.state.view.scale / scaleFactor,
+    };
+
+    const exportState = {
+      ...this.state,
+      view: exportView,
+      gridEnabled: false,
+      selection: null,
+      workingStroke: null,
+      previewStrokes: [],
+      freePolyPoints: [],
+      marquee: null,
+      cursorScreenPos: null,
+    };
+
+    expRenderer.renderSceneToCache(exportState, transparentBg);
+    expRenderer.sceneCanvas.toBlob((blob) => {
       if (blob) {
         const pngName = this.docName.replace(/\.mlt$/i, '') + '.png';
         this.downloadBlob(blob, pngName);
-        this.setStatus(`Exportado ${pngName}`);
+        this.setStatus(`Exportado ${pngName} (${width}x${height} px).`);
       }
-      this.state.selection = savedSel;
-      this.state.cursorScreenPos = savedCur;
-      this.requestRender();
     }, 'image/png');
   }
 }

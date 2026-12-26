@@ -166,7 +166,7 @@ export class CanvasRenderer {
     return { minX, minY, maxX, maxY };
   }
 
-  renderSceneToCache(state) {
+  renderSceneToCache(state, transparentBg = false) {
     const ctx = this.sceneCtx;
     const { view, layers } = state;
 
@@ -174,9 +174,13 @@ export class CanvasRenderer {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
     // 1. Background
-    const bg = view.backgroundColor || [1, 1, 1];
-    ctx.fillStyle = `rgb(${Math.round(bg[0] * 255)}, ${Math.round(bg[1] * 255)}, ${Math.round(bg[2] * 255)})`;
-    ctx.fillRect(0, 0, this.width, this.height);
+    if (transparentBg) {
+      ctx.clearRect(0, 0, this.width, this.height);
+    } else {
+      const bg = view.backgroundColor || [1, 1, 1];
+      ctx.fillStyle = `rgb(${Math.round(bg[0] * 255)}, ${Math.round(bg[1] * 255)}, ${Math.round(bg[2] * 255)})`;
+      ctx.fillRect(0, 0, this.width, this.height);
+    }
 
     // 2. Optional grid
     if (state.gridEnabled) {
