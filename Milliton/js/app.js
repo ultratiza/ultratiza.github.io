@@ -2604,21 +2604,6 @@ class MillitonApp {
 
     if (e.button !== 0) return;
 
-    // Text tool (A): open inline text input with font selector at click location
-    if (this.state.tool === 'text') {
-      this._textAnchorCanvas = [cx, cy];
-      const ov = document.getElementById('text-tool-overlay');
-      const inp = document.getElementById('text-tool-input');
-      ov.style.left = `${Math.max(8, Math.min(window.innerWidth - 360, e.clientX))}px`;
-      ov.style.top = `${Math.max(34, Math.min(window.innerHeight - 100, e.clientY - 20))}px`;
-      ov.classList.remove('hidden');
-      inp.value = '';
-      inp.style.height = '';
-      if (this._syncTextInputPreview) this._syncTextInputPreview();
-      setTimeout(() => inp.focus(), 10);
-      return;
-    }
-
     // Bucket fill (F)
     if (this.state.tool === 'bucket') {
       this.bucketFillAt(sx, sy);
@@ -2730,12 +2715,27 @@ class MillitonApp {
           return;
         }
       }
-      // Clicked outside active selection while in shape/battlegrid -> deselect and start new shape
-      if (this.state.tool === 'shape' || this.state.tool === 'battlegrid') {
+      // Clicked outside active selection while in shape/battlegrid/text -> deselect and start new
+      if (this.state.tool === 'shape' || this.state.tool === 'battlegrid' || this.state.tool === 'text') {
         this.state.selection = null;
         this.updateSelectionBar();
         this.requestRender(true);
       }
+    }
+
+    // Text tool (A): open inline text input with font selector at click location
+    if (this.state.tool === 'text') {
+      this._textAnchorCanvas = [cx, cy];
+      const ov = document.getElementById('text-tool-overlay');
+      const inp = document.getElementById('text-tool-input');
+      ov.style.left = `${Math.max(8, Math.min(window.innerWidth - 360, e.clientX))}px`;
+      ov.style.top = `${Math.max(34, Math.min(window.innerHeight - 100, e.clientY - 20))}px`;
+      ov.classList.remove('hidden');
+      inp.value = '';
+      inp.style.height = '';
+      if (this._syncTextInputPreview) this._syncTextInputPreview();
+      setTimeout(() => inp.focus(), 10);
+      return;
     }
 
     // Battle Grid tool (drag corner-to-corner)
