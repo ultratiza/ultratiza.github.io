@@ -952,6 +952,10 @@ class MillitonApp {
       row.draggable = true;
 
       row.addEventListener('dragstart', (e) => {
+        if (e.target.closest('input, button')) {
+          e.preventDefault();
+          return;
+        }
         e.dataTransfer.setData('text/milliton-layer-id', String(layer.id));
       });
       row.addEventListener('dragover', (e) => {
@@ -1149,6 +1153,22 @@ class MillitonApp {
       opSlider.min = '0';
       opSlider.max = '100';
       opSlider.value = String(Math.round((layer.alpha ?? 1) * 100));
+      opSlider.draggable = false;
+      opSlider.addEventListener('pointerdown', (e) => {
+        row.draggable = false;
+        e.stopPropagation();
+        const restore = () => {
+          row.draggable = true;
+          window.removeEventListener('pointerup', restore);
+          window.removeEventListener('pointercancel', restore);
+        };
+        window.addEventListener('pointerup', restore);
+        window.addEventListener('pointercancel', restore);
+      });
+      opSlider.addEventListener('dragstart', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
       opSlider.addEventListener('input', () => {
         layer.alpha = parseInt(opSlider.value, 10) / 100;
         opLabel.textContent = `${opSlider.value}%`;
