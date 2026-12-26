@@ -2185,8 +2185,16 @@ class MillitonApp {
           }
         : null;
 
+    // Restrict normal selection (S / K) strictly to the active or multi-selected layer(s)/group(s)
+    const targetIds =
+      this.state.selectedLayerIds && this.state.selectedLayerIds.size > 0
+        ? this.state.selectedLayerIds
+        : new Set([this.state.activeLayerId]);
+    const allowedLayerIds = this.getExpandedLeafLayerIds(targetIds);
+
     for (const layer of this.state.layers) {
       if (layer.type === 'group') continue;
+      if (!allowedLayerIds.has(layer.id)) continue;
       if (!this.isLayerEffectivelyVisible(layer) || this.isLayerEffectivelyLocked(layer)) continue;
 
       if (layer.type === 'image') {
@@ -2262,6 +2270,7 @@ class MillitonApp {
     const imageLayerIds = new Set();
     const newImageLayers = [];
 
+    // Crop / Snap (C) acts across ALL visible, unlocked layers
     for (const layer of this.state.layers) {
       if (layer.type === 'group') continue;
       if (!this.isLayerEffectivelyVisible(layer) || this.isLayerEffectivelyLocked(layer)) continue;
