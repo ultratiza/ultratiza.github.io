@@ -249,7 +249,15 @@ export class CanvasRenderer {
       this.drawFreePolyPreview(ctx, view, state.freePolyPoints, state.hoverCanvasPos);
     }
 
-    // 6. Selection marquee / lasso & transform gizmo
+    // 6. Ruler & Symmetry interactive guides
+    if (state.ruler && state.ruler.active) {
+      this.drawRulerGuide(ctx, view, state.ruler);
+    }
+    if (state.symmetry && state.symmetry.active) {
+      this.drawSymmetryGuide(ctx, view, state.symmetry);
+    }
+
+    // 7. Selection marquee / lasso & transform gizmo
     if (state.marquee) {
       this.drawMarquee(ctx, view, state.marquee);
     }
@@ -721,6 +729,98 @@ export class CanvasRenderer {
       sy: topMid[1] - (ux / len) * 24,
     });
     return out;
+  }
+
+  drawRulerGuide(ctx, view, ruler) {
+    const [sx, sy] = canvasToScreen(view, ruler.cx, ruler.cy);
+    const screenAngle = ruler.angle - view.angle;
+    const dx = Math.cos(screenAngle);
+    const dy = Math.sin(screenAngle);
+    const halfLen = Math.max(this.width, this.height) * 1.2;
+
+    ctx.save();
+    // Main straightedge line
+    ctx.strokeStyle = 'rgba(104, 151, 207, 0.85)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(sx - dx * halfLen, sy - dy * halfLen);
+    ctx.lineTo(sx + dx * halfLen, sy + dy * halfLen);
+    ctx.stroke();
+
+    // Subtle ruler tick marks every 24px
+    const nx = -dy, ny = dx;
+    ctx.strokeStyle = 'rgba(104, 151, 207, 0.5)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let d = -600; d <= 600; d += 24) {
+      const tx = sx + dx * d;
+      const ty = sy + dy * d;
+      const tick = d % 120 === 0 ? 10 : 5;
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(tx + nx * tick, ty + ny * tick);
+    }
+    ctx.stroke();
+
+    // Center move handle
+    ctx.fillStyle = '#232323';
+    ctx.strokeStyle = '#6897cf';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Rotate handle 110px along ruler
+    const rx = sx + dx * 110;
+    const ry = sy + dy * 110;
+    ctx.fillStyle = '#6897cf';
+    ctx.beginPath();
+    ctx.arc(rx, ry, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  drawSymmetryGuide(ctx, view, sym) {
+    const [sx, sy] = canvasToScreen(view, sym.cx, sym.cy);
+    const len = Math.max(this.width, this.height) * 1.4;
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(224, 162, 75, 0.78)';
+    ctx.lineWidth = 1.3;
+    ctx.setLineDash([6, 4]);
+
+    const drawAxis = (ang) => {
+      const a = ang - view.angle;
+      const dx = Math.cos(a), dy = Math.sin(a);
+      ctx.beginPath();
+      ctx.moveTo(sx - dx * len, sy - dy * len);
+      ctx.lineTo(sx + dx * len, sy + dy * len);
+      ctx.stroke();
+    };
+
+    if (sym.mode === 'vertical') {
+      drawAxis(Math.PI / 2);
+    } else if (sym.mode === 'horizontal') {
+      drawAxis(0);
+    } else if (sym.mode === 'quad') {
+      drawAxis(Math.PI / 2);
+      drawAxis(0);
+    } else if (sym.mode === 'radial6') {
+      for (let i = 0; i < 6; i++) drawAxis((i * Math.PI) / 6);
+    } else if (sym.mode === 'radial8') {
+      for (let i = 0; i < 8; i++) drawAxis((i * Math.PI) / 8);
+    }
+
+    ctx.setLineDash([]);
+    // Draggable center pivot
+    ctx.fillStyle = '#232323';
+    ctx.strokeStyle = '#e0a24b';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
   }
 
   drawBrushCursor(ctx, state, pos, showSizeLabel = false) {

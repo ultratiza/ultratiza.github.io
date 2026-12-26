@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Milliton</title>
-  <link rel="stylesheet" href="styles.css?v=20261226c" />
+  <link rel="stylesheet" href="styles.css?v=20261226d" />
 </head>
 <body>
   <div id="app">
@@ -90,8 +90,8 @@
       </div>
     </header>
 
-    <!-- FLOATING PANEL: TOOLS -->
-    <section id="panel-tools" class="float-panel" data-panel="panel-tools" style="left: 12px; top: 40px; width: 46px; height: 432px;">
+    <!-- FLOATING PANEL: TOOLS (PHOTOSHOP-STYLE GROUPED FLYOUTS + CUSTOMIZABLE) -->
+    <section id="panel-tools" class="float-panel" data-panel="panel-tools" style="left: 12px; top: 40px; width: 46px; height: 365px;">
       <div class="fp-header" data-drag-handle>
         <span class="fp-title" data-i18n="panel_tools_short">Herr.</span>
         <div class="fp-controls">
@@ -100,43 +100,15 @@
           </button>
         </div>
       </div>
-      <div class="fp-body tools-body">
-        <button class="tool-btn active" data-tool="brush" data-i18n-title="tool_brush" title="Pincel (B)">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
-        </button>
-        <button class="tool-btn" data-tool="eraser" data-i18n-title="tool_eraser" title="Borrador (E)">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
-        </button>
-        <button class="tool-btn" data-tool="select-rect" data-i18n-title="tool_select_rect" title="Selección rectangular — vector completo (S)">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-dasharray="3 2.5"><rect x="3" y="3" width="18" height="18" rx="1"/></svg>
-        </button>
-        <button class="tool-btn" data-tool="select-lasso" data-i18n-title="tool_select_lasso" title="Selección lazo — vector completo (K)">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 22a5 5 0 0 1-2-4"/><path d="M3.3 14A6.8 6.8 0 0 1 2 10c0-4.4 4.5-8 10-8s10 3.6 10 8-4.5 8-10 8a12 12 0 0 1-5-1"/><circle cx="5" cy="16" r="2"/></svg>
-        </button>
-        <button class="tool-btn" data-tool="select-crop" data-i18n-title="tool_select_crop" title="Selección recorte tipo Paint (C)">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg>
-        </button>
-        <button class="tool-btn" data-tool="shape" data-i18n-title="tool_shape" title="Formas (U)">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 3 21 8.5 21 15.5 12 21 3 15.5 3 8.5 12 3"/></svg>
-        </button>
-        <button class="tool-btn" data-tool="battlegrid" data-i18n-title="tool_battlegrid" title="Grilla de batalla (T)">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="18" height="18"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg>
-        </button>
-        <button class="tool-btn" data-tool="bucket" data-i18n-title="tool_bucket" title="Relleno / Bote de pintura (F)">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2c.8.8 2 .8 2.8 0L19 11Z"/><path d="m5 2 5 5"/><path d="M2 13h15"/><path d="M22 20a2 2 0 1 1-4 0c0-1.6 1.7-2.4 2-4 .3 1.6 2 2.4 2 4Z"/></svg>
-        </button>
-        <button class="tool-btn" data-tool="eyedropper" data-i18n-title="tool_eyedropper" title="Cuentagotas (I)">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
-        </button>
-        <button class="tool-btn" data-tool="pan" data-i18n-title="tool_pan" title="Mover lienzo (H o Espacio)">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.8-5.9-2.4L3.3 16a2 2 0 0 1 2.8-2.8L8 15"/></svg>
-        </button>
-      </div>
+      <div class="fp-body tools-body" id="tools-container"></div>
       <div class="fp-resize" data-resize-handle></div>
     </section>
 
-    <!-- FLOATING PANEL: BRUSH & COLOR -->
-    <section id="panel-brush" class="float-panel" data-panel="panel-brush" style="right: 12px; top: 40px; width: 230px; height: 280px;">
+    <!-- PHOTOSHOP-STYLE TOOL FLYOUT POPUP -->
+    <div id="tool-flyout" class="tool-flyout hidden"></div>
+
+    <!-- FLOATING PANEL: BRUSH & COLOR (CLOSED BY DEFAULT ON FIRST OPEN) -->
+    <section id="panel-brush" class="float-panel hidden" data-panel="panel-brush" style="right: 12px; top: 40px; width: 230px; height: 280px;">
       <div class="fp-header" data-drag-handle>
         <span class="fp-title" data-i18n="panel_brush">Pincel y Color</span>
         <div class="fp-controls">
@@ -183,8 +155,8 @@
       <div class="fp-resize" data-resize-handle></div>
     </section>
 
-    <!-- FLOATING PANEL: SHAPES -->
-    <section id="panel-shapes" class="float-panel" data-panel="panel-shapes" style="right: 12px; top: 265px; width: 230px; height: 255px;">
+    <!-- FLOATING PANEL: SHAPES (CLOSED BY DEFAULT, AUTO-OPENS WHEN NEEDED) -->
+    <section id="panel-shapes" class="float-panel hidden" data-panel="panel-shapes" style="right: 12px; top: 40px; width: 230px; height: 265px;">
       <div class="fp-header" data-drag-handle>
         <span class="fp-title" data-i18n="panel_shapes">Formas</span>
         <div class="fp-controls">
@@ -258,8 +230,8 @@
       <div class="fp-resize" data-resize-handle></div>
     </section>
 
-    <!-- FLOATING PANEL: LAYERS -->
-    <section id="panel-layers" class="float-panel" data-panel="panel-layers" style="right: 12px; top: 530px; width: 230px; height: 225px;">
+    <!-- FLOATING PANEL: LAYERS (EXPANDED BY DEFAULT ON FIRST OPEN) -->
+    <section id="panel-layers" class="float-panel" data-panel="panel-layers" style="right: 12px; top: 40px; width: 230px; height: 260px;">
       <div class="fp-header" data-drag-handle>
         <span class="fp-title" data-i18n="panel_layers">Capas</span>
         <div class="fp-controls">
@@ -321,6 +293,26 @@
       <button class="mob-dock-btn" data-mob-panel="panel-battlegrid" data-i18n="lbl_grid_short">Grilla</button>
       <button class="mob-dock-btn" data-mob-panel="panel-layers" data-i18n="panel_layers">Capas</button>
     </nav>
+
+    <!-- WINDOWLESS BOTTOM QUICK SLIDERS (SIZE & OPACITY) -->
+    <div id="quick-sliders" class="quick-sliders">
+      <button id="qs-color-btn" class="qs-color-dot" data-i18n-title="panel_brush" title="Abrir Pincel y Color"></button>
+      <label class="qs-item">
+        <span data-i18n="lbl_size">Tamaño</span>
+        <input id="qs-size" type="range" min="1" max="150" value="8" />
+        <span id="qs-size-val" class="qs-val">8</span>
+      </label>
+      <label class="qs-item">
+        <span data-i18n="lbl_opacity">Opacidad</span>
+        <input id="qs-opacity" type="range" min="5" max="100" value="100" />
+        <span id="qs-opacity-val" class="qs-val">100%</span>
+      </label>
+      <button id="qs-sym-mode" class="flat-btn sm hidden" title="Cambiar eje de simetría">Sim: Vertical</button>
+      <button id="qs-hide" class="fp-btn" data-i18n-title="tip_hide_sliders" title="Ocultar sliders">
+        <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 5h6" stroke="currentColor" stroke-width="1.3"/></svg>
+      </button>
+    </div>
+    <button id="btn-show-sliders" class="sliders-restore-pill hidden" data-i18n="lbl_sliders">Sliders</button>
 
     <!-- BOTTOM SHORTCUTS BUTTON -->
     <button id="btn-shortcuts" class="shortcuts-pill" data-i18n="btn_shortcuts" title="Ver todos los atajos de teclado (F1)">Atajos</button>
@@ -490,6 +482,25 @@
     </div>
   </div>
 
+  <!-- MODAL: CUSTOMIZE TOOLBAR -->
+  <div id="toolbar-customize-modal" class="modal hidden">
+    <div class="modal-card sm">
+      <div class="modal-header">
+        <span data-i18n="tb_custom_title">Personalizar herramientas</span>
+        <button id="btn-close-tb-custom" class="fp-btn" title="Cerrar">
+          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.3"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div id="tb-custom-list" class="tb-custom-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-tb-custom-reset" class="flat-btn" data-i18n="act_reset_layout">Restablecer</button>
+        <button id="btn-tb-custom-done" class="flat-btn primary" data-i18n="btn_save_opt">Guardar</button>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: SHORTCUTS -->
   <div id="shortcuts-modal" class="modal hidden">
     <div class="modal-card lg">
@@ -561,6 +572,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=20261226c"></script>
+  <script type="module" src="js/app.js?v=20261226d"></script>
 </body>
 </html>

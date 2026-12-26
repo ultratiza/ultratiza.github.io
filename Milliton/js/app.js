@@ -26,7 +26,8 @@ import {
 } from './shapes.js';
 import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js';
-import { t, getShapeLabel } from './i18n.js?v=20261226c';
+import { t, getShapeLabel } from './i18n.js?v=20261226d';
+import { ToolbarManager } from './toolbar.js?v=20261226d';
 import {
   generateBattleGridPaths,
   drawExportBattleGrid,
@@ -337,6 +338,9 @@ class MillitonApp {
       battleGridType: 'square',
       battleGridCellSize: 60,
       battleGridCellUnit: 'px',
+      ruler: { active: false, cx: 0, cy: 0, angle: 0 },
+      symmetry: { active: false, cx: 0, cy: 0, mode: 'vertical' },
+      quickSlidersHidden: false,
       color: '#1e293b',
       brushSize: 8,
       eraserSize: 28,
@@ -388,6 +392,7 @@ class MillitonApp {
 
     this.statusTimer = null;
     this.panelManager = new PanelManager();
+    this.toolbar = new ToolbarManager(this);
     this.shapeEditor = new ShapeEditorModal(() => {
       this.renderShapesGrid();
       this.setStatus('Formas actualizadas.');
@@ -405,6 +410,7 @@ class MillitonApp {
     this.renderSwatches();
     this.renderShapesGrid();
     this.renderLayersList();
+    this.syncQuickSliders();
     this.startLoop();
     this.restoreLastCanvas();
   }
@@ -909,10 +915,44 @@ class MillitonApp {
       e.target.value = '';
     });
 
-    // Tool rail
-    document.querySelectorAll('.tool-btn[data-tool]').forEach((btn) => {
-      btn.addEventListener('click', () => this.setTool(btn.dataset.tool));
+    // Quick bottom sliders (windowless)
+    document.getElementById('qs-color-btn').addEventListener('click', () => {
+      const p = document.getElementById('panel-brush');
+      if (!p) return;
+      p.classList.toggle('hidden');
+      if (!p.classList.contains('hidden')) {
+        p.classList.remove('collapsed');
+        this.panelManager.bringToFront(p);
+      }
     });
+    document.getElementById('qs-size').addEventListener('input', (e) => {
+      const v = parseInt(e.target.value, 10);
+      if (this.state.tool === 'eraser') this.state.eraserSize = v;
+      else this.state.brushSize = v;
+      this.syncQuickSliders();
+      this.requestRender(false);
+    });
+    document.getElementById('qs-opacity').addEventListener('input', (e) => {
+      const v = parseInt(e.target.value, 10);
+      this.state.opacity = v / 100;
+      this.syncQuickSliders();
+    });
+    document.getElementById('qs-hide').addEventListener('click', () => {
+      this.state.quickSlidersHidden = true;
+      this.syncQuickSliders();
+    });
+    document.getElementById('btn-show-sliders').addEventListener('click', () => {
+      this.state.quickSlidersHidden = false;
+      this.syncQuickSliders();
+    });
+    document.getElementById('qs-sym-mode').addEventListener('click', () => {
+      const modes = ['vertical', 'horizontal', 'quad', 'radial6', 'radial8'];
+      const nextIdx = (modes.indexOf(this.state.symmetry.mode) + 1) % modes.length;
+      this.state.symmetry.mode = modes[nextIdx];
+      this.syncQuickSliders();
+      this.requestRender(false);
+    });
+
     document.getElementById('btn-open-shape-editor').addEventListener('click', () => this.shapeEditor.open());
     const btnShapeFill = document.getElementById('btn-shape-fill');
     btnShapeFill.addEventListener('click', () => {
@@ -955,6 +995,7 @@ class MillitonApp {
     const colorInput = document.getElementById('color-input');
     colorInput.addEventListener('input', () => {
       this.state.color = colorInput.value;
+      this.syncQuickSliders();
     });
 
     document.getElementById('btn-palette-add').addEventListener('click', () => {
@@ -978,21 +1019,19 @@ class MillitonApp {
     });
 
     const sliderSize = document.getElementById('slider-size');
-    const valSize = document.getElementById('val-size');
     sliderSize.addEventListener('input', () => {
       const v = parseInt(sliderSize.value, 10);
       if (this.state.tool === 'eraser') this.state.eraserSize = v;
       else this.state.brushSize = v;
-      valSize.textContent = `${v} px`;
-      this.requestRender();
+      this.syncQuickSliders();
+      this.requestRender(false);
     });
 
     const sliderOpacity = document.getElementById('slider-opacity');
-    const valOpacity = document.getElementById('val-opacity');
     sliderOpacity.addEventListener('input', () => {
       const v = parseInt(sliderOpacity.value, 10);
       this.state.opacity = v / 100;
-      valOpacity.textContent = `${v}%`;
+      this.syncQuickSliders();
     });
 
     document.getElementById('chk-pressure').addEventListener('change', (e) => {
@@ -1024,33 +1063,105 @@ class MillitonApp {
     document.getElementById('btn-select-layers-canvas').addEventListener('click', () => this.selectSelectedLayersOnCanvas());
   }
 
+  syncQuickSliders() {
+    const isDrawingTool = ['brush', 'eraser', 'shape', 'battlegrid', 'ruler', 'symmetry', 'bucket'].includes(this.state.tool);
+    const sz = this.state.tool === 'eraser' ? this.state.eraserSize : this.state.brushSize;
+    const op = Math.round(this.state.opacity * 100);
+
+    document.getElementById('slider-size').value = sz;
+    document.getElementById('val-size').textContent = `${sz} px`;
+    document.getElementById('slider-opacity').value = op;
+    document.getElementById('val-opacity').textContent = `${op}%`;
+
+    const qsBar = document.getElementById('quick-sliders');
+    const qsRestore = document.getElementById('btn-show-sliders');
+    document.getElementById('qs-size').value = sz;
+    document.getElementById('qs-size-val').textContent = `${sz}`;
+    document.getElementById('qs-opacity').value = op;
+    document.getElementById('qs-opacity-val').textContent = `${op}%`;
+    document.getElementById('qs-color-btn').style.background = this.state.color;
+
+    const symBtn = document.getElementById('qs-sym-mode');
+    if (symBtn) {
+      symBtn.classList.toggle('hidden', !this.state.symmetry.active);
+      const modeNames = { vertical: 'Sim: V', horizontal: 'Sim: H', quad: 'Sim: 4x', radial6: 'Sim: 6x', radial8: 'Sim: 8x' };
+      symBtn.textContent = modeNames[this.state.symmetry.mode] || 'Sim: V';
+    }
+
+    if (!isDrawingTool) {
+      qsBar.classList.add('hidden');
+      qsRestore.classList.add('hidden');
+    } else if (this.state.quickSlidersHidden) {
+      qsBar.classList.add('hidden');
+      qsRestore.classList.remove('hidden');
+    } else {
+      qsBar.classList.remove('hidden');
+      qsRestore.classList.add('hidden');
+    }
+  }
+
   setTool(tool) {
     this.finishFreePolygon();
-    this.state.tool = tool;
-    document.querySelectorAll('.tool-btn[data-tool]').forEach((b) =>
-      b.classList.toggle('active', b.dataset.tool === tool)
-    );
-    const sliderSize = document.getElementById('slider-size');
-    const valSize = document.getElementById('val-size');
-    const sz = tool === 'eraser' ? this.state.eraserSize : this.state.brushSize;
-    sliderSize.value = sz;
-    valSize.textContent = `${sz} px`;
 
-    if (tool === 'battlegrid') {
+    // Ruler & Symmetry act as interactive guides that toggle on/off and draw with brush
+    if (tool === 'ruler') {
+      const wasActive = this.state.ruler.active && this.state.tool === 'ruler';
+      if (wasActive) {
+        this.state.ruler.active = false;
+        tool = 'brush';
+      } else {
+        if (!this.state.ruler.active) {
+          const [cx, cy] = screenToCanvas(this.state.view, this.renderer.width / 2, this.renderer.height / 2);
+          this.state.ruler.cx = cx;
+          this.state.ruler.cy = cy;
+          this.state.ruler.angle = this.state.view.angle;
+        }
+        this.state.ruler.active = true;
+      }
+    } else if (tool === 'symmetry') {
+      const wasActive = this.state.symmetry.active && this.state.tool === 'symmetry';
+      if (wasActive) {
+        this.state.symmetry.active = false;
+        tool = 'brush';
+      } else {
+        if (!this.state.symmetry.active) {
+          const [cx, cy] = screenToCanvas(this.state.view, this.renderer.width / 2, this.renderer.height / 2);
+          this.state.symmetry.cx = cx;
+          this.state.symmetry.cy = cy;
+        }
+        this.state.symmetry.active = true;
+      }
+    }
+
+    this.state.tool = tool;
+    this.toolbar?.onToolActivated(tool);
+
+    // Contextual auto-open/close of Shapes & BattleGrid panels on desktop
+    const isMobile = window.matchMedia('(max-width: 900px)').matches;
+    if (!isMobile) {
+      const shapesPanel = document.getElementById('panel-shapes');
       const bgPanel = document.getElementById('panel-battlegrid');
-      if (bgPanel) {
-        bgPanel.classList.remove('hidden', 'collapsed');
-        this.panelManager.bringToFront(bgPanel);
+      if (tool === 'shape') {
+        shapesPanel?.classList.remove('hidden', 'collapsed');
+        if (shapesPanel) this.panelManager.bringToFront(shapesPanel);
+        bgPanel?.classList.add('hidden');
+      } else if (tool === 'battlegrid') {
+        bgPanel?.classList.remove('hidden', 'collapsed');
+        if (bgPanel) this.panelManager.bringToFront(bgPanel);
+        shapesPanel?.classList.add('hidden');
+      } else {
+        shapesPanel?.classList.add('hidden');
+        bgPanel?.classList.add('hidden');
       }
     }
 
     if (tool === 'pan') this.canvasEl.style.cursor = 'grab';
     else if (tool === 'eyedropper') this.canvasEl.style.cursor = 'copy';
     else if (tool === 'select-rect' || tool === 'select-lasso') this.canvasEl.style.cursor = 'default';
-    else if (tool === 'select-crop') this.canvasEl.style.cursor = 'crosshair';
     else this.canvasEl.style.cursor = 'crosshair';
 
-    this.requestRender();
+    this.syncQuickSliders();
+    this.requestRender(false);
   }
 
   renderShortcutsModal() {
@@ -1065,6 +1176,7 @@ class MillitonApp {
             ['C', 'Recorte / Snap (todas las capas)'],
             ['U / L / R', 'Formas / Línea / Rectángulo'],
             ['T / F / H', 'Grilla batalla / Bote pintura / Mano'],
+            ['W / Y', 'Regla / Simetría'],
           ],
         },
         {
@@ -1252,6 +1364,7 @@ class MillitonApp {
       );
     }
     this.applyLanguage();
+    this.toolbar?.render();
     this.renderShapesGrid();
   }
 
@@ -1277,6 +1390,7 @@ class MillitonApp {
         btn.addEventListener('click', () => {
           this.state.color = hex;
           document.getElementById('color-input').value = hex;
+          this.syncQuickSliders();
           this.renderSwatches();
         });
         recentEl.appendChild(btn);
@@ -1299,6 +1413,7 @@ class MillitonApp {
           }
           this.state.color = hex;
           document.getElementById('color-input').value = hex;
+          this.syncQuickSliders();
           this.renderSwatches();
         });
         btn.addEventListener('contextmenu', (e) => {
@@ -2109,22 +2224,52 @@ class MillitonApp {
       return;
     }
 
-    // Brush / Eraser
-    if (this.state.tool === 'brush' || this.state.tool === 'eraser') {
+    // Check Ruler / Symmetry guide handles before drawing
+    if (this.state.ruler.active) {
+      const [rsx, rsy] = canvasToScreen(this.state.view, this.state.ruler.cx, this.state.ruler.cy);
+      const sa = this.state.ruler.angle - this.state.view.angle;
+      const rotX = rsx + Math.cos(sa) * 110;
+      const rotY = rsy + Math.sin(sa) * 110;
+      if (Math.hypot(sx - rsx, sy - rsy) <= 13) {
+        this.pointerMode = 'ruler-move';
+        return;
+      }
+      if (Math.hypot(sx - rotX, sy - rotY) <= 13) {
+        this.pointerMode = 'ruler-rotate';
+        return;
+      }
+    }
+    if (this.state.symmetry.active) {
+      const [ssx, ssy] = canvasToScreen(this.state.view, this.state.symmetry.cx, this.state.symmetry.cy);
+      if (Math.hypot(sx - ssx, sy - ssy) <= 13) {
+        this.pointerMode = 'sym-move';
+        return;
+      }
+    }
+
+    // Brush / Eraser / Ruler / Symmetry drawing
+    if (
+      this.state.tool === 'brush' ||
+      this.state.tool === 'eraser' ||
+      this.state.tool === 'ruler' ||
+      this.state.tool === 'symmetry'
+    ) {
       const layer = this.ensureActiveVectorLayer();
       const isEraser = this.state.tool === 'eraser';
       const pressure = this.state.usePressure && e.pointerType === 'pen' ? Math.max(0.1, e.pressure || 0.5) : 1.0;
       this.pointerMode = 'draw';
-      this.smoothPos = [cx, cy];
+      const startPt = this.state.ruler.active ? this.projectOntoRuler(cx, cy, true) : [cx, cy];
+      this.smoothPos = [...startPt];
       this.state.workingStroke = {
         id: this.nextStrokeId++,
         brush: this.makeBrush(isEraser),
         flags: isEraser ? StrokeFlag.ERASER : 0,
-        points: [[cx, cy]],
+        points: [startPt],
         pressures: [pressure],
         layerId: layer.id,
       };
-      this.requestRender();
+      this.updateSymmetryPreview();
+      this.requestRender(false);
       return;
     }
 
@@ -2276,8 +2421,7 @@ class MillitonApp {
       const nextSize = Math.max(1, Math.min(150, Math.round(this.shiftSizeStart + dx * 0.35)));
       if (this.state.tool === 'eraser') this.state.eraserSize = nextSize;
       else this.state.brushSize = nextSize;
-      document.getElementById('slider-size').value = nextSize;
-      document.getElementById('val-size').textContent = `${nextSize} px`;
+      this.syncQuickSliders();
       this.requestRender(false);
       return;
     }
@@ -2311,9 +2455,31 @@ class MillitonApp {
       return;
     }
 
+    if (this.pointerMode === 'ruler-move') {
+      this.state.ruler.cx = cx;
+      this.state.ruler.cy = cy;
+      this.requestRender(false);
+      return;
+    }
+    if (this.pointerMode === 'ruler-rotate') {
+      let ang = Math.atan2(cy - this.state.ruler.cy, cx - this.state.ruler.cx);
+      if (e.ctrlKey) ang = Math.round(ang / (Math.PI / 12)) * (Math.PI / 12);
+      this.state.ruler.angle = ang;
+      this.requestRender(false);
+      return;
+    }
+    if (this.pointerMode === 'sym-move') {
+      this.state.symmetry.cx = cx;
+      this.state.symmetry.cy = cy;
+      this.requestRender(false);
+      return;
+    }
+
     if (this.pointerMode === 'draw' && this.state.workingStroke) {
       let px = cx, py = cy;
-      if (this.state.useSmoothing && this.smoothPos) {
+      if (this.state.ruler.active) {
+        [px, py] = this.projectOntoRuler(cx, cy, false);
+      } else if (this.state.useSmoothing && this.smoothPos) {
         const k = 0.45;
         px = this.smoothPos[0] + (cx - this.smoothPos[0]) * k;
         py = this.smoothPos[1] + (cy - this.smoothPos[1]) * k;
@@ -2326,6 +2492,7 @@ class MillitonApp {
         const pressure = this.state.usePressure && e.pointerType === 'pen' ? Math.max(0.1, e.pressure || 0.5) : 1.0;
         pts.push([px, py]);
         this.state.workingStroke.pressures.push(pressure);
+        this.updateSymmetryPreview();
       }
       this.requestRender(false);
       return;
@@ -2422,9 +2589,18 @@ class MillitonApp {
       const s = this.state.workingStroke;
       s._bounds = getStrokeBounds(s);
       layer.strokes.push(s);
+      // Commit any mirrored symmetry strokes alongside the main stroke
+      if (this.state.symmetry.active && this.state.previewStrokes.length > 0) {
+        for (const ms of this.state.previewStrokes) {
+          const clone = { ...ms, id: this.nextStrokeId++, layerId: layer.id };
+          clone._bounds = getStrokeBounds(clone);
+          layer.strokes.push(clone);
+        }
+        this.state.previewStrokes = [];
+      }
       if ((s.flags & StrokeFlag.ERASER) === 0) this.pushRecentColor(this.state.color);
       this.state.workingStroke = null;
-      this.requestRender();
+      this.requestRender(true);
       return;
     }
 
@@ -2475,6 +2651,64 @@ class MillitonApp {
       this.recomputeSelectionBounds();
       this.requestRender(true);
     }
+  }
+
+  projectOntoRuler(cx, cy, isStart) {
+    const r = this.state.ruler;
+    const dx = Math.cos(r.angle);
+    const dy = Math.sin(r.angle);
+    if (isStart) {
+      // Lock offset parallel to the ruler so you can draw parallel ruled lines anywhere OR right on the ruler
+      const nx = -dy;
+      const ny = dx;
+      const dist = (cx - r.cx) * nx + (cy - r.cy) * ny;
+      // Snap directly onto the ruler line if clicked within 18px of it
+      this._rulerOffset = Math.abs(dist) < this.state.view.scale * 18 ? 0 : dist;
+    }
+    const off = this._rulerOffset || 0;
+    const tProj = (cx - r.cx) * dx + (cy - r.cy) * dy;
+    return [r.cx + dx * tProj - dy * off, r.cy + dy * tProj + dx * off];
+  }
+
+  updateSymmetryPreview() {
+    if (!this.state.symmetry.active || !this.state.workingStroke) {
+      if (this.pointerMode === 'draw') this.state.previewStrokes = [];
+      return;
+    }
+    const sym = this.state.symmetry;
+    const base = this.state.workingStroke;
+    const cx = sym.cx;
+    const cy = sym.cy;
+    const makeMirrored = (mapPt) => ({
+      id: -1,
+      brush: { ...base.brush, color: [...base.brush.color] },
+      flags: base.flags,
+      points: base.points.map(([x, y]) => mapPt(x, y)),
+      pressures: base.pressures ? [...base.pressures] : undefined,
+      layerId: base.layerId,
+    });
+
+    const out = [];
+    if (sym.mode === 'vertical') {
+      out.push(makeMirrored((x, y) => [cx * 2 - x, y]));
+    } else if (sym.mode === 'horizontal') {
+      out.push(makeMirrored((x, y) => [x, cy * 2 - y]));
+    } else if (sym.mode === 'quad') {
+      out.push(makeMirrored((x, y) => [cx * 2 - x, y]));
+      out.push(makeMirrored((x, y) => [x, cy * 2 - y]));
+      out.push(makeMirrored((x, y) => [cx * 2 - x, cy * 2 - y]));
+    } else if (sym.mode === 'radial6' || sym.mode === 'radial8') {
+      const n = sym.mode === 'radial8' ? 8 : 6;
+      for (let k = 1; k < n; k++) {
+        const ang = (k * Math.PI * 2) / n;
+        const cos = Math.cos(ang), sin = Math.sin(ang);
+        out.push(makeMirrored((x, y) => {
+          const rx = x - cx, ry = y - cy;
+          return [cx + rx * cos - ry * sin, cy + rx * sin + ry * cos];
+        }));
+      }
+    }
+    this.state.previewStrokes = out;
   }
 
   updateShapePreview(cx, cy, constrain) {
@@ -3466,8 +3700,7 @@ class MillitonApp {
       if (e.key >= '0' && e.key <= '9') {
         const pct = e.key === '0' ? 100 : parseInt(e.key, 10) * 10;
         this.state.opacity = pct / 100;
-        document.getElementById('slider-opacity').value = pct;
-        document.getElementById('val-opacity').textContent = `${pct}%`;
+        this.syncQuickSliders();
         this.setStatus(`Opacidad: ${pct}%`);
         return;
       }
@@ -3494,6 +3727,8 @@ class MillitonApp {
       else if (k === 'k') this.setTool('select-lasso');
       else if (k === 'c') this.setTool('select-crop');
       else if (k === 't') this.setTool('battlegrid');
+      else if (k === 'w') this.setTool('ruler');
+      else if (k === 'y') this.setTool('symmetry');
       else if (k === 'f') this.setTool('bucket');
       else if (k === 'u') this.setTool('shape');
       else if (k === 'h') this.setTool('pan');
@@ -3546,10 +3781,8 @@ class MillitonApp {
     } else {
       this.state.brushSize = Math.max(1, Math.min(150, this.state.brushSize + delta));
     }
-    const sz = this.state.tool === 'eraser' ? this.state.eraserSize : this.state.brushSize;
-    document.getElementById('slider-size').value = sz;
-    document.getElementById('val-size').textContent = `${sz} px`;
-    this.requestRender();
+    this.syncQuickSliders();
+    this.requestRender(false);
   }
 
   bindDragDrop() {

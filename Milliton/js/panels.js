@@ -1,6 +1,6 @@
 // Milliton - Detachable, Draggable, Resizable Floating Panel Manager
 
-const LAYOUT_KEY = 'milliton_panel_layout_v1';
+const LAYOUT_KEY = 'milliton_panel_layout_v2';
 
 export class PanelManager {
   constructor() {
