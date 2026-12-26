@@ -392,6 +392,7 @@ class MillitonApp {
     this.initDesktopHeartbeat();
 
     this.statusTimer = null;
+    this.autoSaveTimer = null;
     this.panelManager = new PanelManager();
     this.toolbar = new ToolbarManager(this);
     this.shapeEditor = new ShapeEditorModal(() => {
@@ -414,6 +415,59 @@ class MillitonApp {
     this.syncQuickSliders();
     this.startLoop();
     this.restoreLastCanvas();
+
+    // Flush temporary autosave if the user switches tabs or accidentally hits F5
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden' && this.autoSaveTimer) {
+        clearTimeout(this.autoSaveTimer);
+        this.autoSaveTimer = null;
+        this.saveTempStateToIdb();
+      }
+    });
+    window.addEventListener('pagehide', () => {
+      if (this.autoSaveTimer) {
+        clearTimeout(this.autoSaveTimer);
+        this.autoSaveTimer = null;
+        this.saveTempStateToIdb();
+      }
+    });
+  }
+
+  scheduleAutoSave() {
+    clearTimeout(this.autoSaveTimer);
+    this.autoSaveTimer = setTimeout(() => {
+      this.autoSaveTimer = null;
+      this.saveTempStateToIdb();
+    }, 1200);
+  }
+
+  saveTempStateToIdb() {
+    try {
+      const extData = buildMillitonExtension(this.state.layers);
+      const doc = {
+        view: this.state.view,
+        layerGuid: this.nextLayerId,
+        layers: this.state.layers,
+        pickerRgb: hexToRgb01(this.state.color),
+        colorButtons: this.state.recentColors.map((hex) => [...hexToRgb01(hex), 1.0]),
+        brushes: [this.makeBrush(false), this.makeBrush(true), this.makeBrush(false)],
+        brushSizes: [this.state.brushSize, this.state.eraserSize, this.state.brushSize],
+        gridRows: 4,
+        gridColumns: 4,
+      };
+      const mltBytes = serializeMlt(doc, {
+        embedExtension: true,
+        extensionData: extData,
+      });
+      idbSaveLastCanvas({
+        name: this.docName,
+        bytes: new Uint8Array(mltBytes),
+        handle: this.fileHandle || null,
+        nativeFilePath: this.nativeFilePath || null,
+      });
+    } catch (err) {
+      console.warn('Autosave temporal falló:', err);
+    }
   }
 
   b64EncodeUtf8(str) {
@@ -645,6 +699,7 @@ class MillitonApp {
     this.undoStack.push(this.snapshotDocument());
     if (this.undoStack.length > this.maxHistory) this.undoStack.shift();
     this.redoStack = [];
+    this.scheduleAutoSave();
   }
 
   undo() {
@@ -652,6 +707,7 @@ class MillitonApp {
     this.redoStack.push(this.snapshotDocument());
     const prev = this.undoStack.pop();
     this.restoreSnapshot(prev);
+    this.scheduleAutoSave();
     this.setStatus('Deshacer');
   }
 
@@ -660,6 +716,7 @@ class MillitonApp {
     this.undoStack.push(this.snapshotDocument());
     const next = this.redoStack.pop();
     this.restoreSnapshot(next);
+    this.scheduleAutoSave();
     this.setStatus('Rehacer');
   }
 
