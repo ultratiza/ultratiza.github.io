@@ -176,9 +176,35 @@ export class ShapeEditorModal {
     this.render();
   }
 
+  applyModifierConstraint(pt, e) {
+    if (!(e.ctrlKey || e.shiftKey)) return pt;
+    if ((this.mode === 'rect' || this.mode === 'circle') && this.dragStart) {
+      const [x0, y0] = this.dragStart;
+      const dx = pt[0] - x0;
+      const dy = pt[1] - y0;
+      const side = Math.max(Math.abs(dx), Math.abs(dy));
+      return [
+        Number(Math.max(0.02, Math.min(0.98, x0 + (dx >= 0 ? side : -side))).toFixed(4)),
+        Number(Math.max(0.02, Math.min(0.98, y0 + (dy >= 0 ? side : -side))).toFixed(4)),
+      ];
+    }
+    if (this.mode === 'line' && this.activePath && this.activePath.length > 0) {
+      const [x0, y0] = this.activePath[this.activePath.length - 1];
+      const dx = pt[0] - x0;
+      const dy = pt[1] - y0;
+      const len = Math.hypot(dx, dy);
+      const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 12)) * (Math.PI / 12);
+      return [
+        Number(Math.max(0.02, Math.min(0.98, x0 + Math.cos(ang) * len)).toFixed(4)),
+        Number(Math.max(0.02, Math.min(0.98, y0 + Math.sin(ang) * len)).toFixed(4)),
+      ];
+    }
+    return pt;
+  }
+
   onPointerDown(e) {
     if (e.button === 2) return;
-    const pt = this.getNormPoint(e);
+    const pt = this.applyModifierConstraint(this.getNormPoint(e), e);
     if (this.mode === 'line') {
       if (!this.activePath) {
         this.activePath = [pt];
@@ -206,7 +232,7 @@ export class ShapeEditorModal {
   }
 
   onPointerMove(e) {
-    const pt = this.getNormPoint(e);
+    const pt = this.applyModifierConstraint(this.getNormPoint(e), e);
     this.hoverPt = pt;
     if (this.mode === 'freehand' && this.activePath) {
       const last = this.activePath[this.activePath.length - 1];
@@ -218,7 +244,7 @@ export class ShapeEditorModal {
   }
 
   onPointerUp(e) {
-    const pt = this.getNormPoint(e);
+    const pt = this.applyModifierConstraint(this.getNormPoint(e), e);
     if (this.mode === 'freehand' && this.activePath) {
       if (this.activePath.length >= 2) {
         this.pushPathWithSymmetry(this.activePath);

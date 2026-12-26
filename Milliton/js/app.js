@@ -18,6 +18,7 @@ import {
   getAllShapes,
   findShapeById,
   generateShapePaths,
+  generateFilledShapePaths,
   strokesToCustomShape,
   loadCustomShapes,
   saveCustomShapes,
@@ -292,6 +293,8 @@ class MillitonApp {
     this.settings = this.loadSettings();
     this.docName = 'Sin título.mlt';
     this.fileHandle = null;
+    this.nativeFilePath = null;
+    this.desktopToken = new URLSearchParams(window.location.search).get('token') || null;
     this.nextLayerId = 2;
     this.nextStrokeId = 1;
 
@@ -308,9 +311,10 @@ class MillitonApp {
       layers: [],
       activeLayerId: 1,
       selectedLayerIds: new Set([1]),
-      tool: 'brush', // brush | eraser | select-rect | select-lasso | shape | eyedropper | pan
+      tool: 'brush', // brush | eraser | select-rect | select-lasso | select-crop | shape | bucket | eyedropper | pan
       shapeId: 'rect',
       shapeCategory: 'paint',
+      shapeFilled: false,
       color: '#1e293b',
       brushSize: 8,
       eraserSize: 28,
@@ -378,13 +382,47 @@ class MillitonApp {
     this.restoreLastCanvas();
   }
 
+  b64EncodeUtf8(str) {
+    const bytes = new TextEncoder().encode(str || '');
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+
+  b64DecodeUtf8(b64) {
+    if (!b64) return '';
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+
   async restoreLastCanvas() {
+    // 1. If launched via double-clicking a .mlt file with Milliton.exe, open that file first
+    if (this.desktopToken) {
+      try {
+        const res = await fetch('/__api/initial', {
+          headers: { 'X-Milliton-Token': this.desktopToken },
+          cache: 'no-store',
+        });
+        if (res.status === 200) {
+          const buf = await res.arrayBuffer();
+          this.nativeFilePath = this.b64DecodeUtf8(res.headers.get('X-File-Path'));
+          const fname = this.b64DecodeUtf8(res.headers.get('X-File-Name')) || 'Sin título.mlt';
+          await this.loadMltBuffer(buf, fname, true);
+          return;
+        }
+      } catch {}
+    }
+
+    // 2. Otherwise restore last opened/saved canvas from IndexedDB
     const rec = await idbLoadLastCanvas();
     if (!rec || !rec.bytes) return;
     try {
       const buf = rec.bytes instanceof Uint8Array
         ? rec.bytes.buffer.slice(rec.bytes.byteOffset, rec.bytes.byteOffset + rec.bytes.byteLength)
         : rec.bytes;
+      if (rec.nativeFilePath) this.nativeFilePath = rec.nativeFilePath;
       await this.loadMltBuffer(buf, rec.name || 'Sin título.mlt', false);
       if (rec.handle) {
         this.fileHandle = rec.handle;
@@ -429,6 +467,7 @@ class MillitonApp {
     if (pushUndo) this.pushHistory();
     this.docName = 'Sin título.mlt';
     this.fileHandle = null;
+    this.nativeFilePath = null;
     this.nextLayerId = 2;
     this.nextStrokeId = 1;
     this.state.layers = [
@@ -707,6 +746,12 @@ class MillitonApp {
       btn.addEventListener('click', () => this.setTool(btn.dataset.tool));
     });
     document.getElementById('btn-open-shape-editor').addEventListener('click', () => this.shapeEditor.open());
+    const btnShapeFill = document.getElementById('btn-shape-fill');
+    btnShapeFill.addEventListener('click', () => {
+      this.state.shapeFilled = !this.state.shapeFilled;
+      btnShapeFill.textContent = this.state.shapeFilled ? 'Relleno: On' : 'Relleno: Off';
+      btnShapeFill.classList.toggle('active', this.state.shapeFilled);
+    });
 
     // Selection floating bar
     document.getElementById('sel-copy').addEventListener('click', () => this.copySelection());
@@ -1564,6 +1609,12 @@ class MillitonApp {
 
     if (e.button !== 0) return;
 
+    // Bucket fill (F)
+    if (this.state.tool === 'bucket') {
+      this.bucketFillAt(sx, sy);
+      return;
+    }
+
     // Eyedropper
     if (this.state.tool === 'eyedropper') {
       const px = Math.floor(sx * this.renderer.dpr);
@@ -1726,8 +1777,11 @@ class MillitonApp {
     if (this.pointerMode === 'shape' && this.dragOriginCanvas) {
       const shape = findShapeById(this.state.shapeId);
       const constrain = e.ctrlKey || e.shiftKey;
-      const paths = generateShapePaths(shape, this.dragOriginCanvas[0], this.dragOriginCanvas[1], cx, cy, constrain);
+      let paths = generateShapePaths(shape, this.dragOriginCanvas[0], this.dragOriginCanvas[1], cx, cy, constrain);
       const brush = this.makeBrush(false);
+      if (this.state.shapeFilled) {
+        paths = generateFilledShapePaths(paths, brush.radius);
+      }
       const layer = this.ensureActiveVectorLayer();
       this.state.previewStrokes = paths.map((pts) => ({
         id: -1,
@@ -1828,19 +1882,147 @@ class MillitonApp {
     if (this.state.freePolyPoints.length >= 2) {
       const layer = this.ensureActiveVectorLayer();
       this.pushHistory();
-      const stroke = {
-        id: this.nextStrokeId++,
-        brush: this.makeBrush(false),
-        flags: 0,
-        points: this.state.freePolyPoints.map((p) => [p[0], p[1]]),
-        pressures: this.state.freePolyPoints.map(() => 1.0),
-        layerId: layer.id,
-      };
-      stroke._bounds = getStrokeBounds(stroke);
-      layer.strokes.push(stroke);
+      const brush = this.makeBrush(false);
+      let paths = [this.state.freePolyPoints.map((p) => [p[0], p[1]])];
+      if (this.state.shapeFilled && this.state.freePolyPoints.length >= 3) {
+        const closed = [...paths[0], [...paths[0][0]]];
+        paths = generateFilledShapePaths([closed], brush.radius);
+      }
+      for (const pts of paths) {
+        const stroke = {
+          id: this.nextStrokeId++,
+          brush: { ...brush, color: [...brush.color] },
+          flags: 0,
+          points: pts,
+          pressures: pts.map(() => 1.0),
+          layerId: layer.id,
+        };
+        stroke._bounds = getStrokeBounds(stroke);
+        layer.strokes.push(stroke);
+      }
     }
     this.state.freePolyPoints = [];
-    this.requestRender();
+    this.requestRender(true);
+  }
+
+  /**
+   * Paint Bucket flood-fill: samples the rendered scene at 1x CSS resolution,
+   * flood-fills the contiguous region around (sx, sy), and emits native Milton scanline vector strokes.
+   */
+  bucketFillAt(sx, sy) {
+    const w = this.renderer.width;
+    const h = this.renderer.height;
+    const startX = Math.floor(sx);
+    const startY = Math.floor(sy);
+    if (startX < 0 || startX >= w || startY < 0 || startY >= h) return;
+
+    // Ensure scene cache is fresh (without grid if grid is on? sample clean scene)
+    const savedGrid = this.state.gridEnabled;
+    if (savedGrid) {
+      this.state.gridEnabled = false;
+      this.renderer.renderSceneToCache(this.state);
+      this.state.gridEnabled = true;
+    } else if (this.renderer.sceneDirty) {
+      this.renderer.renderSceneToCache(this.state);
+    }
+
+    // Downscale sceneCanvas to 1x CSS pixels for fast flood fill
+    const sampleCanvas = document.createElement('canvas');
+    sampleCanvas.width = w;
+    sampleCanvas.height = h;
+    const sctx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+    sctx.drawImage(this.renderer.sceneCanvas, 0, 0, w, h);
+    const imgData = sctx.getImageData(0, 0, w, h).data;
+
+    const idx0 = (startY * w + startX) * 4;
+    const tr = imgData[idx0], tg = imgData[idx0 + 1], tb = imgData[idx0 + 2];
+    const tol = 34;
+
+    const matches = (px, py) => {
+      const i = (py * w + px) * 4;
+      return (
+        Math.abs(imgData[i] - tr) <= tol &&
+        Math.abs(imgData[i + 1] - tg) <= tol &&
+        Math.abs(imgData[i + 2] - tb) <= tol
+      );
+    };
+
+    const visited = new Uint8Array(w * h);
+    const stack = [startX, startY];
+    let filledCount = 0;
+
+    // Fast horizontal scanline flood-fill
+    while (stack.length > 0) {
+      const y = stack.pop();
+      let x = stack.pop();
+      if (y < 0 || y >= h) continue;
+      let rowOff = y * w;
+      while (x >= 0 && !visited[rowOff + x] && matches(x, y)) x--;
+      x++;
+      let spanAbove = false;
+      let spanBelow = false;
+      while (x < w && !visited[rowOff + x] && matches(x, y)) {
+        visited[rowOff + x] = 1;
+        filledCount++;
+        if (y > 0) {
+          const up = !visited[(y - 1) * w + x] && matches(x, y - 1);
+          if (!spanAbove && up) { stack.push(x, y - 1); spanAbove = true; }
+          else if (spanAbove && !up) spanAbove = false;
+        }
+        if (y < h - 1) {
+          const dn = !visited[(y + 1) * w + x] && matches(x, y + 1);
+          if (!spanBelow && dn) { stack.push(x, y + 1); spanBelow = true; }
+          else if (spanBelow && !dn) spanBelow = false;
+        }
+        x++;
+      }
+    }
+
+    if (filledCount < 4) return;
+
+    // Convert filled mask into clean horizontal Milton vector strokes
+    const layer = this.ensureActiveVectorLayer();
+    this.pushHistory();
+    const stepPx = filledCount > 200000 ? 4 : filledCount > 50000 ? 3 : 2;
+    const rgb = hexToRgb01(this.state.color);
+    const a = this.state.opacity;
+    const radiusCanvas = Math.max(1, Math.round(stepPx * 0.85 * this.state.view.scale));
+    const brushTemplate = {
+      radius: radiusCanvas,
+      color: [rgb[0] * a, rgb[1] * a, rgb[2] * a, a],
+      alpha: a,
+      pressureOpacityMin: 0.0,
+      hardness: 10.0,
+    };
+
+    let strokesAdded = 0;
+    for (let y = 0; y < h; y += stepPx) {
+      const rowOff = y * w;
+      let x = 0;
+      while (x < w) {
+        while (x < w && !visited[rowOff + x]) x++;
+        if (x >= w) break;
+        const x0 = x;
+        while (x < w && visited[rowOff + x]) x++;
+        const x1 = x - 1;
+        const p0 = screenToCanvas(this.state.view, Math.max(0, x0 - 0.5), y + 0.5);
+        const p1 = screenToCanvas(this.state.view, Math.min(w, x1 + 0.5), y + 0.5);
+        const s = {
+          id: this.nextStrokeId++,
+          brush: { ...brushTemplate, color: [...brushTemplate.color] },
+          flags: 0,
+          points: [p0, p1],
+          pressures: [1.0, 1.0],
+          layerId: layer.id,
+        };
+        s._bounds = getStrokeBounds(s);
+        layer.strokes.push(s);
+        strokesAdded++;
+      }
+    }
+
+    this.requestRender(true);
+    this.setStatus(`Relleno aplicado (${strokesAdded} trazos).`);
   }
 
   // ==================== SELECTION & TRANSFORM ====================
@@ -2568,6 +2750,7 @@ class MillitonApp {
       } else if (k === 's') this.setTool('select-rect');
       else if (k === 'k') this.setTool('select-lasso');
       else if (k === 'c') this.setTool('select-crop');
+      else if (k === 'f') this.setTool('bucket');
       else if (k === 'u') this.setTool('shape');
       else if (k === 'h') this.setTool('pan');
       else if (k === '[') this.adjustActiveBrushSize(-3);
@@ -2672,6 +2855,25 @@ class MillitonApp {
   // ==================== FILE I/O (.MLT + SIDECAR + PNG) ====================
 
   async openMltDialog() {
+    // Native Windows Open dialog when running inside Milliton.exe (zero browser permission prompts)
+    if (this.desktopToken) {
+      try {
+        const res = await fetch('/__api/open', {
+          method: 'POST',
+          headers: { 'X-Milliton-Token': this.desktopToken },
+        });
+        if (res.status === 200) {
+          const buf = await res.arrayBuffer();
+          this.nativeFilePath = this.b64DecodeUtf8(res.headers.get('X-File-Path'));
+          const fname = this.b64DecodeUtf8(res.headers.get('X-File-Name')) || 'Sin título.mlt';
+          await this.loadMltBuffer(buf, fname, true);
+        }
+        return;
+      } catch (err) {
+        console.warn('Fallback a selector web:', err);
+      }
+    }
+
     if (window.showOpenFilePicker) {
       try {
         const [handle] = await window.showOpenFilePicker({
@@ -2751,6 +2953,7 @@ class MillitonApp {
         name: fileName,
         bytes: new Uint8Array(buf),
         handle: this.fileHandle || null,
+        nativeFilePath: this.nativeFilePath || null,
       });
     }
 
@@ -2832,6 +3035,69 @@ class MillitonApp {
     });
 
     let savedName = /\.mlt$/i.test(this.docName) ? this.docName : `${this.docName}.mlt`;
+
+    // Native desktop mode (Milliton.exe): silent direct save with ZERO browser permission popups!
+    if (this.desktopToken) {
+      try {
+        if (!forceSaveAs && this.nativeFilePath) {
+          const res = await fetch('/__api/save', {
+            method: 'POST',
+            headers: {
+              'X-Milliton-Token': this.desktopToken,
+              'X-File-Path': this.b64EncodeUtf8(this.nativeFilePath),
+            },
+            body: mltBytes,
+          });
+          if (res.ok) {
+            savedName = this.b64DecodeUtf8(res.headers.get('X-File-Name')) || savedName;
+            this.docName = savedName;
+            document.getElementById('doc-name').textContent = this.docName;
+            idbSaveLastCanvas({
+              name: savedName,
+              bytes: new Uint8Array(mltBytes),
+              handle: null,
+              nativeFilePath: this.nativeFilePath,
+            });
+            if (this.settings.saveImages && this.settings.saveMode === 'sidecar' && extData) {
+              const sidecarName = `${savedName}.milliton.json`;
+              this.downloadBlob(new Blob([JSON.stringify(extData, null, 2)], { type: 'application/json' }), sidecarName);
+            }
+            this.setStatus(`Guardado ${savedName} (${(mltBytes.byteLength / 1024).toFixed(1)} KB).`);
+            return;
+          }
+        }
+
+        const res = await fetch('/__api/save-as', {
+          method: 'POST',
+          headers: {
+            'X-Milliton-Token': this.desktopToken,
+            'X-Suggested-Name': this.b64EncodeUtf8(savedName),
+          },
+          body: mltBytes,
+        });
+        if (res.status === 204) return; // cancelled
+        if (res.ok) {
+          this.nativeFilePath = this.b64DecodeUtf8(res.headers.get('X-File-Path'));
+          savedName = this.b64DecodeUtf8(res.headers.get('X-File-Name')) || savedName;
+          this.docName = savedName;
+          document.getElementById('doc-name').textContent = this.docName;
+          idbSaveLastCanvas({
+            name: savedName,
+            bytes: new Uint8Array(mltBytes),
+            handle: null,
+            nativeFilePath: this.nativeFilePath,
+          });
+          if (this.settings.saveImages && this.settings.saveMode === 'sidecar' && extData) {
+            const sidecarName = `${savedName}.milliton.json`;
+            this.downloadBlob(new Blob([JSON.stringify(extData, null, 2)], { type: 'application/json' }), sidecarName);
+          }
+          this.setStatus(`Guardado ${savedName} (${(mltBytes.byteLength / 1024).toFixed(1)} KB).`);
+          return;
+        }
+      } catch (err) {
+        console.warn('Fallback a guardado web:', err);
+      }
+    }
 
     // Direct overwrite when Ctrl+S is pressed and we already have an open/saved file handle
     if (!forceSaveAs && this.fileHandle && this.fileHandle.createWritable) {

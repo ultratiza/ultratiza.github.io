@@ -598,6 +598,53 @@ export function generateShapePaths(shape, x0, y0, x1, y1, constrain = false) {
 }
 
 /**
+ * Generates horizontal scanline vector fill paths inside any closed polygon(s),
+ * so filled shapes are 100% native Milton vector strokes (infinite zoom + .mlt compatible).
+ */
+export function generateFilledShapePaths(outlinePaths, brushRadiusCanvas) {
+  const step = Math.max(1, brushRadiusCanvas * 1.25);
+  const fillPaths = [];
+
+  for (const poly of outlinePaths) {
+    if (!poly || poly.length < 3) continue;
+    // Check if polygon is closed (or nearly closed)
+    const first = poly[0];
+    const last = poly[poly.length - 1];
+    const isClosed = Math.hypot(first[0] - last[0], first[1] - last[1]) < Math.max(1, step * 4);
+    if (!isClosed) continue;
+
+    let minY = Infinity, maxY = -Infinity;
+    for (let i = 0; i < poly.length; i++) {
+      if (poly[i][1] < minY) minY = poly[i][1];
+      if (poly[i][1] > maxY) maxY = poly[i][1];
+    }
+    const maxLines = 450;
+    const effStep = Math.max(step, (maxY - minY) / maxLines);
+    if (effStep <= 0) continue;
+
+    for (let y = minY + effStep * 0.5; y < maxY; y += effStep) {
+      const xs = [];
+      for (let i = 0; i < poly.length - 1; i++) {
+        const [x1, y1] = poly[i];
+        const [x2, y2] = poly[i + 1];
+        if ((y1 <= y && y2 > y) || (y2 <= y && y1 > y)) {
+          const t = (y - y1) / (y2 - y1);
+          xs.push(x1 + t * (x2 - x1));
+        }
+      }
+      xs.sort((a, b) => a - b);
+      for (let k = 0; k + 1 < xs.length; k += 2) {
+        if (xs[k + 1] - xs[k] > 0.5) {
+          fillPaths.push([[xs[k], y], [xs[k + 1], y]]);
+        }
+      }
+    }
+  }
+
+  return [...fillPaths, ...outlinePaths];
+}
+
+/**
  * Convert an array of canvas strokes into a normalized custom shape definition.
  */
 export function strokesToCustomShape(strokes, name, category = 'custom') {
