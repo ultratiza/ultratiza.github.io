@@ -2231,14 +2231,23 @@ class MillitonApp {
   bindDragDrop() {
     const overlay = document.getElementById('drop-overlay');
     let dragCounter = 0;
+    const isFileDrag = (e) => {
+      const types = e.dataTransfer?.types;
+      return !!types && Array.from(types).includes('Files');
+    };
 
     window.addEventListener('dragenter', (e) => {
+      if (!isFileDrag(e)) return;
       e.preventDefault();
       dragCounter++;
       overlay.classList.remove('hidden');
     });
-    window.addEventListener('dragover', (e) => e.preventDefault());
-    window.addEventListener('dragleave', () => {
+    window.addEventListener('dragover', (e) => {
+      if (!isFileDrag(e)) return;
+      e.preventDefault();
+    });
+    window.addEventListener('dragleave', (e) => {
+      if (!isFileDrag(e)) return;
       dragCounter--;
       if (dragCounter <= 0) {
         dragCounter = 0;
@@ -2246,6 +2255,7 @@ class MillitonApp {
       }
     });
     window.addEventListener('drop', async (e) => {
+      if (!isFileDrag(e)) return;
       e.preventDefault();
       dragCounter = 0;
       overlay.classList.add('hidden');
