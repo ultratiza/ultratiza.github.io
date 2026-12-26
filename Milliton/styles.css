@@ -1192,7 +1192,7 @@ input[type="range"] {
     background: rgba(35, 35, 35, 0.92);
     border: 1px solid var(--border);
     color: var(--text);
-    z-index: 65;
+    z-index: 75;
     cursor: pointer;
     padding: 0;
   }
@@ -1302,7 +1302,7 @@ input[type="range"] {
 /* LANDSCAPE: Dock on the RIGHT SIDE occupying only a side portion of the screen */
 @media (max-width: 900px) and (orientation: landscape), (pointer: coarse) and (max-width: 1024px) and (orientation: landscape) {
   .mob-redo {
-    right: 60px;
+    right: 66px;
   }
 
   .mobile-dock {
@@ -1312,7 +1312,7 @@ input[type="range"] {
     top: 28px;
     right: 0;
     bottom: 0;
-    width: 52px;
+    width: 58px;
     background: var(--bg-panel);
     border-left: 1px solid var(--border);
     z-index: 70;
@@ -1327,7 +1327,10 @@ input[type="range"] {
     font-family: var(--font);
     font-size: 10.5px;
     cursor: pointer;
-    padding: 2px;
+    padding: 2px 3px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .mob-dock-btn:last-child {
@@ -1342,7 +1345,7 @@ input[type="range"] {
   .float-panel:not(.sel-panel).mob-open {
     position: fixed !important;
     top: 28px !important;
-    right: 52px !important;
+    right: 58px !important;
     bottom: 0 !important;
     left: auto !important;
     width: 240px !important;
@@ -1352,8 +1355,31 @@ input[type="range"] {
     z-index: 68 !important;
   }
 
+  /* Tools panel in landscape: sleek single vertical column of tools */
+  #panel-tools.mob-open {
+    width: 52px !important;
+    min-width: 52px !important;
+  }
+
+  #panel-tools.mob-open .tools-body {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: flex-start;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 6px 4px;
+    gap: 5px;
+  }
+
+  #panel-tools.mob-open .tool-btn {
+    width: 38px;
+    height: 38px;
+    flex-shrink: 0;
+  }
+
   .sel-panel {
-    right: 106px !important;
-    max-width: calc(100vw - 158px);
+    right: 112px !important;
+    max-width: calc(100vw - 164px);
   }
 }
