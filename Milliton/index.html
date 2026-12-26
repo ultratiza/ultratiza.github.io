@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Milliton</title>
-  <link rel="stylesheet" href="styles.css?v=20261226f" />
+  <link rel="stylesheet" href="styles.css?v=20261226k" />
 </head>
 <body>
   <div id="app">
@@ -19,9 +19,26 @@
 
       <!-- INLINE TEXT TOOL INPUT -->
       <div id="text-tool-overlay" class="text-tool-overlay hidden">
-        <input id="text-tool-input" type="text" data-i18n-placeholder="text_placeholder" placeholder="Type text and press Enter..." />
-        <input id="text-tool-size" type="number" min="10" max="400" value="36" class="num-input xs" title="Font size (px)" />
-        <button id="text-tool-ok" class="flat-btn primary sm">OK</button>
+        <div class="text-tool-controls">
+          <select id="text-tool-font" class="sel-input" title="Font family">
+            <option value="Arial, Helvetica, sans-serif">Sans-serif</option>
+            <option value="Georgia, 'Times New Roman', serif">Serif</option>
+            <option value="'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif">Fantasy / Medieval</option>
+            <option value="'Segoe Script', 'Brush Script MT', cursive">Script</option>
+            <option value="'Consolas', 'Courier New', monospace">Monospace</option>
+            <option value="Impact, 'Arial Black', sans-serif">Display</option>
+            <option value="'Comic Sans MS', 'Trebuchet MS', sans-serif">Casual</option>
+            <option value="__custom__" data-i18n="text_font_custom">Custom...</option>
+            <option value="__vector__" data-i18n="text_font_vector">Vector (.mlt)</option>
+          </select>
+          <input id="text-tool-custom-font" type="text" class="hidden" placeholder="Font name..." title="System font name" />
+          <input id="text-tool-size" type="number" min="8" max="400" value="36" class="num-input xs" title="Font size (px)" />
+          <button id="text-tool-bold" type="button" class="flat-btn xs" title="Bold"><b>B</b></button>
+          <button id="text-tool-italic" type="button" class="flat-btn xs" title="Italic"><i>I</i></button>
+          <button id="text-tool-ok" type="button" class="flat-btn primary sm">OK</button>
+          <button id="text-tool-cancel" type="button" class="flat-btn xs" title="Cancel (Esc)">&times;</button>
+        </div>
+        <textarea id="text-tool-input" rows="1" data-i18n-placeholder="text_placeholder" placeholder="Type text (Enter = OK, Shift+Enter = newline)..."></textarea>
       </div>
     </main>
 
@@ -620,6 +637,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=20261226j"></script>
+  <script type="module" src="js/app.js?v=20261226k"></script>
 </body>
 </html>

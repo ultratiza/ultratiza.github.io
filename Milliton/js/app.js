@@ -27,7 +27,7 @@ import {
 } from './shapes.js?v=20261226j';
 import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js?v=20261226d';
-import { t, getShapeLabel } from './i18n.js?v=20261226i';
+import { t, getShapeLabel } from './i18n.js?v=20261226k';
 import { ToolbarManager } from './toolbar.js?v=20261226f';
 import {
   generateBattleGridPaths,
@@ -965,52 +965,250 @@ class MillitonApp {
       if (e.target === aboutModal) aboutModal.classList.add('hidden');
     });
 
-    // Inline Text tool input
+    // Inline Text tool input (real fonts as crisp supersampled image layer + optional native .mlt vector font)
     const textOverlay = document.getElementById('text-tool-overlay');
     const textInput = document.getElementById('text-tool-input');
+    const textFontSel = document.getElementById('text-tool-font');
+    const textCustomFont = document.getElementById('text-tool-custom-font');
+    const textSizeInput = document.getElementById('text-tool-size');
+    const textBoldBtn = document.getElementById('text-tool-bold');
+    const textItalicBtn = document.getElementById('text-tool-italic');
+
+    this._textPrefs = {
+      font: textFontSel?.value || 'Arial, Helvetica, sans-serif',
+      customFont: '',
+      bold: false,
+      italic: false,
+    };
+
+    const getResolvedFontFamily = () => {
+      const val = textFontSel.value;
+      if (val === '__vector__') return '__vector__';
+      if (val === '__custom__') {
+        const custom = (textCustomFont.value || '').trim();
+        if (!custom) return 'sans-serif';
+        return custom.includes(',') ? custom : `"${custom.replace(/"/g, '')}", sans-serif`;
+      }
+      return val;
+    };
+
+    const syncTextInputPreview = () => {
+      const fam = getResolvedFontFamily();
+      textCustomFont.classList.toggle('hidden', textFontSel.value !== '__custom__');
+      const isVec = fam === '__vector__';
+      textBoldBtn.disabled = isVec;
+      textItalicBtn.disabled = isVec;
+      textInput.style.fontFamily = isVec ? 'var(--font)' : fam;
+      textInput.style.fontWeight = !isVec && this._textPrefs.bold ? 'bold' : 'normal';
+      textInput.style.fontStyle = !isVec && this._textPrefs.italic ? 'italic' : 'normal';
+    };
+    this._syncTextInputPreview = syncTextInputPreview;
+
+    textOverlay.addEventListener('pointerdown', (e) => e.stopPropagation());
+    textFontSel.addEventListener('change', () => {
+      this._textPrefs.font = textFontSel.value;
+      syncTextInputPreview();
+      if (textFontSel.value === '__custom__') textCustomFont.focus();
+      else textInput.focus();
+    });
+    textCustomFont.addEventListener('input', () => {
+      this._textPrefs.customFont = textCustomFont.value;
+      syncTextInputPreview();
+    });
+    textBoldBtn.addEventListener('click', () => {
+      this._textPrefs.bold = !this._textPrefs.bold;
+      textBoldBtn.classList.toggle('active', this._textPrefs.bold);
+      syncTextInputPreview();
+      textInput.focus();
+    });
+    textItalicBtn.addEventListener('click', () => {
+      this._textPrefs.italic = !this._textPrefs.italic;
+      textItalicBtn.classList.toggle('active', this._textPrefs.italic);
+      syncTextInputPreview();
+      textInput.focus();
+    });
+
+    const renderTextToPng = (text, fontFamily, fontPx, bold, italic, colorHex) => {
+      const lines = text.split(/\r?\n/);
+      // Supersample at 3x-4x (or >= 144px internal size) so text stays razor-sharp when zooming
+      const renderScale = Math.max(2, Math.min(4, Math.ceil(144 / Math.max(12, fontPx))));
+      let px = fontPx * renderScale;
+      const lineHeightRatio = 1.24;
+      const stylePrefix = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}`;
+
+      const measureCanvas = document.createElement('canvas');
+      const mctx = measureCanvas.getContext('2d');
+      mctx.font = `${stylePrefix}${px}px ${fontFamily}`;
+
+      let maxW = 0;
+      let maxLeft = 0;
+      let maxAscent = px * 0.85;
+      let maxDescent = px * 0.28;
+      for (const line of lines) {
+        const m = mctx.measureText(line || ' ');
+        const left = Math.max(0, m.actualBoundingBoxLeft || 0);
+        const right = Math.max(m.width, m.actualBoundingBoxRight || 0);
+        maxLeft = Math.max(maxLeft, left);
+        maxW = Math.max(maxW, left + right);
+        if (Number.isFinite(m.actualBoundingBoxAscent)) maxAscent = Math.max(maxAscent, m.actualBoundingBoxAscent);
+        if (Number.isFinite(m.actualBoundingBoxDescent)) maxDescent = Math.max(maxDescent, m.actualBoundingBoxDescent);
+      }
+
+      const pad = Math.ceil(px * 0.22);
+      const lineStep = px * lineHeightRatio;
+      let rawW = Math.ceil(maxW + pad * 2);
+      let rawH = Math.ceil(maxAscent + maxDescent + (lines.length - 1) * lineStep + pad * 2);
+
+      // Clamp to safe GPU texture size (max 4096px)
+      const maxDim = 4096;
+      let effScale = renderScale;
+      if (rawW > maxDim || rawH > maxDim) {
+        const shrink = maxDim / Math.max(rawW, rawH);
+        effScale *= shrink;
+        px *= shrink;
+        rawW = Math.max(1, Math.ceil(rawW * shrink));
+        rawH = Math.max(1, Math.ceil(rawH * shrink));
+      }
+
+      const c = document.createElement('canvas');
+      c.width = Math.max(2, rawW);
+      c.height = Math.max(2, rawH);
+      const ctx = c.getContext('2d');
+      ctx.font = `${stylePrefix}${px}px ${fontFamily}`;
+      ctx.fillStyle = colorHex;
+      ctx.textBaseline = 'alphabetic';
+      ctx.textAlign = 'left';
+
+      const drawRatio = effScale / renderScale;
+      const drawPad = pad * drawRatio;
+      const drawLeft = maxLeft * drawRatio;
+      const drawAscent = maxAscent * drawRatio;
+      const drawLineStep = lineStep * drawRatio;
+
+      for (let i = 0; i < lines.length; i++) {
+        ctx.fillText(lines[i], drawPad + drawLeft, drawPad + drawAscent + i * drawLineStep);
+      }
+
+      return {
+        dataUrl: c.toDataURL('image/png'),
+        cssWidth: c.width / effScale,
+        cssHeight: c.height / effScale,
+      };
+    };
+
     const commitText = () => {
       const val = textInput.value;
       textOverlay.classList.add('hidden');
       textInput.value = '';
+      textInput.style.height = '';
       if (!val || !val.trim() || !this._textAnchorCanvas) return;
-      const fontPx = Math.max(10, Math.min(400, parseInt(document.getElementById('text-tool-size').value, 10) || 36));
-      const paths = generateVectorTextPaths(val, this._textAnchorCanvas[0], this._textAnchorCanvas[1], fontPx * this.state.view.scale);
-      if (paths.length === 0) return;
-      const layer = this.ensureActiveVectorLayer();
-      this.pushHistory();
-      const rgb = hexToRgb01(this.state.color);
-      const a = this.state.opacity;
-      const strokeRad = Math.max(1, Math.round(Math.max(1.2, this.state.brushSize * 0.45) * this.state.view.scale));
-      const brush = {
-        radius: strokeRad,
-        color: [rgb[0] * a, rgb[1] * a, rgb[2] * a, a],
-        alpha: a,
-        pressureOpacityMin: 0.0,
-        hardness: 10.0,
-      };
-      const createdIds = new Set();
-      for (const pts of paths) {
-        const s = {
-          id: this.nextStrokeId++,
-          brush: { ...brush, color: [...brush.color] },
-          flags: 0,
-          points: pts,
-          pressures: pts.map(() => 1.0),
-          layerId: layer.id,
+      const fontPx = Math.max(8, Math.min(400, parseInt(textSizeInput.value, 10) || 36));
+      const fontFamily = getResolvedFontFamily();
+
+      if (fontFamily === '__vector__') {
+        const paths = generateVectorTextPaths(val, this._textAnchorCanvas[0], this._textAnchorCanvas[1], fontPx * this.state.view.scale);
+        if (paths.length === 0) return;
+        const layer = this.ensureActiveVectorLayer();
+        this.pushHistory();
+        const rgb = hexToRgb01(this.state.color);
+        const a = this.state.opacity;
+        const strokeRad = Math.max(1, Math.round(Math.max(1.2, this.state.brushSize * 0.45) * this.state.view.scale));
+        const brush = {
+          radius: strokeRad,
+          color: [rgb[0] * a, rgb[1] * a, rgb[2] * a, a],
+          alpha: a,
+          pressureOpacityMin: 0.0,
+          hardness: 10.0,
         };
-        s._bounds = getStrokeBounds(s);
-        layer.strokes.push(s);
-        createdIds.add(s.id);
+        const createdIds = new Set();
+        for (const pts of paths) {
+          const s = {
+            id: this.nextStrokeId++,
+            brush: { ...brush, color: [...brush.color] },
+            flags: 0,
+            points: pts,
+            pressures: pts.map(() => 1.0),
+            layerId: layer.id,
+          };
+          s._bounds = getStrokeBounds(s);
+          layer.strokes.push(s);
+          createdIds.add(s.id);
+        }
+        this.pushRecentColor(this.state.color);
+        this.state.selection = { strokeIds: createdIds, imageLayerIds: new Set(), bounds: null };
+        this.recomputeSelectionBounds();
+        this.requestRender(true);
+        return;
       }
-      this.pushRecentColor(this.state.color);
-      this.state.selection = { strokeIds: createdIds, imageLayerIds: new Set(), bounds: null };
-      this.recomputeSelectionBounds();
-      this.requestRender(true);
+
+      // Render real font as crisp supersampled transparent image layer (0 .mlt format changes!)
+      const rendered = renderTextToPng(
+        val,
+        fontFamily,
+        fontPx,
+        this._textPrefs.bold,
+        this._textPrefs.italic,
+        this.state.color
+      );
+      const anchor = [...this._textAnchorCanvas];
+      const scale = this.state.view.scale;
+      const viewAngle = this.state.view.angle || 0;
+      const img = new Image();
+      img.onload = () => {
+        this.pushHistory();
+        const id = this.nextLayerId++;
+        const cw = rendered.cssWidth * scale;
+        const ch = rendered.cssHeight * scale;
+        const active = this.getActiveLayer();
+        const parentId = active && active.type === 'group' ? active.id : (active?.parentId ?? null);
+        const cleanSnippet = val.trim().replace(/\s+/g, ' ').slice(0, 18);
+        const layer = {
+          id,
+          type: 'image',
+          name: `Text: ${cleanSnippet}`,
+          visible: true,
+          alpha: this.state.opacity,
+          locked: false,
+          parentId,
+          x: anchor[0],
+          y: anchor[1] - ch * 0.5,
+          width: cw,
+          height: ch,
+          rotation: viewAngle,
+          flipX: false,
+          flipY: false,
+          dataUrl: rendered.dataUrl,
+          _img: img,
+        };
+        this.state.layers.push(layer);
+        this.state.activeLayerId = id;
+        this.state.selectedLayerIds = new Set([id]);
+        this.pushRecentColor(this.state.color);
+        this.state.selection = {
+          strokeIds: new Set(),
+          imageLayerIds: new Set([id]),
+          bounds: getImageLayerBounds(layer),
+        };
+        this.updateSelectionBar();
+        this.renderLayersList();
+        this.requestRender(true);
+      };
+      img.src = rendered.dataUrl;
     };
+
     document.getElementById('text-tool-ok').addEventListener('click', commitText);
+    document.getElementById('text-tool-cancel').addEventListener('click', () => {
+      textOverlay.classList.add('hidden');
+      textInput.value = '';
+      textInput.style.height = '';
+    });
+    textInput.addEventListener('input', () => {
+      textInput.style.height = 'auto';
+      textInput.style.height = `${Math.min(160, textInput.scrollHeight)}px`;
+    });
     textInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); commitText(); }
-      else if (e.key === 'Escape') { textOverlay.classList.add('hidden'); textInput.value = ''; }
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commitText(); }
+      else if (e.key === 'Escape') { textOverlay.classList.add('hidden'); textInput.value = ''; textInput.style.height = ''; }
     });
 
     // Shortcuts modal
@@ -2406,15 +2604,17 @@ class MillitonApp {
 
     if (e.button !== 0) return;
 
-    // Text tool (A): open inline vector text input at click location
+    // Text tool (A): open inline text input with font selector at click location
     if (this.state.tool === 'text') {
       this._textAnchorCanvas = [cx, cy];
       const ov = document.getElementById('text-tool-overlay');
       const inp = document.getElementById('text-tool-input');
-      ov.style.left = `${Math.max(8, Math.min(window.innerWidth - 270, e.clientX))}px`;
-      ov.style.top = `${Math.max(34, Math.min(window.innerHeight - 50, e.clientY - 16))}px`;
+      ov.style.left = `${Math.max(8, Math.min(window.innerWidth - 360, e.clientX))}px`;
+      ov.style.top = `${Math.max(34, Math.min(window.innerHeight - 100, e.clientY - 20))}px`;
       ov.classList.remove('hidden');
       inp.value = '';
+      inp.style.height = '';
+      if (this._syncTextInputPreview) this._syncTextInputPreview();
       setTimeout(() => inp.focus(), 10);
       return;
     }
