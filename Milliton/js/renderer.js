@@ -557,8 +557,8 @@ export class CanvasRenderer {
 
   drawMarquee(ctx, view, marquee) {
     ctx.save();
-    ctx.strokeStyle = '#6897cf';
-    ctx.fillStyle = 'rgba(104, 151, 207, 0.12)';
+    ctx.strokeStyle = marquee.crop ? '#e0a24b' : '#6897cf';
+    ctx.fillStyle = marquee.crop ? 'rgba(224, 162, 75, 0.12)' : 'rgba(104, 151, 207, 0.12)';
     ctx.lineWidth = 1.2;
     ctx.setLineDash([5, 4]);
 

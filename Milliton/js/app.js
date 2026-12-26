@@ -70,6 +70,160 @@ function rectsIntersect(a, b) {
   return !(a.maxX < b.minX || a.minX > b.maxX || a.maxY < b.minY || a.minY > b.maxY);
 }
 
+/**
+ * Liang-Barsky segment-to-rect clipping.
+ * Returns [t0, t1] within [0, 1] if segment (x0,y0)->(x1,y1) intersects rect, else null.
+ */
+function clipSegmentToRect(x0, y0, x1, y1, rect) {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  let t0 = 0;
+  let t1 = 1;
+  const checks = [
+    [-dx, x0 - rect.minX],
+    [dx, rect.maxX - x0],
+    [-dy, y0 - rect.minY],
+    [dy, rect.maxY - y0],
+  ];
+  for (const [p, q] of checks) {
+    if (Math.abs(p) < 1e-12) {
+      if (q < 0) return null;
+    } else {
+      const r = q / p;
+      if (p < 0) {
+        if (r > t1) return null;
+        if (r > t0) t0 = r;
+      } else {
+        if (r < t0) return null;
+        if (r < t1) t1 = r;
+      }
+    }
+  }
+  return t0 <= t1 ? [t0, t1] : null;
+}
+
+/**
+ * Splits a vector stroke along a rectangular boundary (Paint-style crop).
+ * Returns { inside: Stroke[], outside: Stroke[], changed: boolean }
+ */
+function splitStrokeByRect(stroke, rect, nextIdFn) {
+  const pts = stroke.points;
+  const prs = stroke.pressures;
+  if (!pts || pts.length === 0) return { inside: [], outside: [], changed: false };
+
+  const ptIn = (x, y) => x >= rect.minX && x <= rect.maxX && y >= rect.minY && y <= rect.maxY;
+
+  if (pts.length === 1) {
+    if (ptIn(pts[0][0], pts[0][1])) return { inside: [stroke], outside: [], changed: false };
+    return { inside: [], outside: [stroke], changed: false };
+  }
+
+  // Fast reject if completely inside or outside
+  let allIn = true;
+  let anyIn = false;
+  for (let i = 0; i < pts.length; i++) {
+    if (ptIn(pts[i][0], pts[i][1])) anyIn = true;
+    else allIn = false;
+  }
+  if (allIn) return { inside: [stroke], outside: [], changed: false };
+  if (!anyIn && stroke._bounds && !rectsIntersect(stroke._bounds, rect)) {
+    return { inside: [], outside: [stroke], changed: false };
+  }
+
+  const insideRuns = [];
+  const outsideRuns = [];
+  let curIn = null;
+  let curOut = null;
+
+  const pushPt = (run, x, y, p) => {
+    if (run.pts.length > 0) {
+      const last = run.pts[run.pts.length - 1];
+      if (Math.abs(last[0] - x) < 1e-4 && Math.abs(last[1] - y) < 1e-4) return;
+    }
+    run.pts.push([x, y]);
+    run.prs.push(p);
+  };
+
+  const closeIn = () => {
+    if (curIn && curIn.pts.length >= 2) insideRuns.push(curIn);
+    curIn = null;
+  };
+  const closeOut = () => {
+    if (curOut && curOut.pts.length >= 2) outsideRuns.push(curOut);
+    curOut = null;
+  };
+
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [x0, y0] = pts[i];
+    const [x1, y1] = pts[i + 1];
+    const p0 = prs ? (prs[i] ?? 1.0) : 1.0;
+    const p1 = prs ? (prs[i + 1] ?? 1.0) : 1.0;
+
+    const hit = clipSegmentToRect(x0, y0, x1, y1, rect);
+    if (!hit) {
+      closeIn();
+      if (!curOut) curOut = { pts: [], prs: [] };
+      pushPt(curOut, x0, y0, p0);
+      pushPt(curOut, x1, y1, p1);
+      continue;
+    }
+
+    const [t0, t1] = hit;
+    const ix0 = x0 + (x1 - x0) * t0;
+    const iy0 = y0 + (y1 - y0) * t0;
+    const ip0 = p0 + (p1 - p0) * t0;
+    const ix1 = x0 + (x1 - x0) * t1;
+    const iy1 = y0 + (y1 - y0) * t1;
+    const ip1 = p0 + (p1 - p0) * t1;
+
+    // Outside prefix before entering rect
+    if (t0 > 1e-6) {
+      if (!curOut) curOut = { pts: [], prs: [] };
+      pushPt(curOut, x0, y0, p0);
+      pushPt(curOut, ix0, iy0, ip0);
+      closeOut();
+      closeIn();
+    }
+
+    // Inside portion
+    if (!curIn) curIn = { pts: [], prs: [] };
+    pushPt(curIn, ix0, iy0, ip0);
+    pushPt(curIn, ix1, iy1, ip1);
+
+    // Outside suffix after leaving rect
+    if (t1 < 1 - 1e-6) {
+      closeIn();
+      curOut = { pts: [], prs: [] };
+      pushPt(curOut, ix1, iy1, ip1);
+      pushPt(curOut, x1, y1, p1);
+    }
+  }
+  closeIn();
+  closeOut();
+
+  if (insideRuns.length === 0) return { inside: [], outside: [stroke], changed: false };
+  if (outsideRuns.length === 0) return { inside: [stroke], outside: [], changed: false };
+
+  const makeSub = (run) => {
+    const s = {
+      id: nextIdFn(),
+      brush: { ...stroke.brush, color: [...stroke.brush.color] },
+      flags: stroke.flags,
+      points: run.pts,
+      pressures: run.prs,
+      layerId: stroke.layerId,
+    };
+    s._bounds = getStrokeBounds(s);
+    return s;
+  };
+
+  return {
+    inside: insideRuns.map(makeSub),
+    outside: outsideRuns.map(makeSub),
+    changed: true,
+  };
+}
+
 class MillitonApp {
   constructor() {
     this.canvasEl = document.getElementById('main-canvas');
@@ -535,6 +689,7 @@ class MillitonApp {
     if (tool === 'pan') this.canvasEl.style.cursor = 'grab';
     else if (tool === 'eyedropper') this.canvasEl.style.cursor = 'copy';
     else if (tool === 'select-rect' || tool === 'select-lasso') this.canvasEl.style.cursor = 'default';
+    else if (tool === 'select-crop') this.canvasEl.style.cursor = 'crosshair';
     else this.canvasEl.style.cursor = 'crosshair';
 
     this.requestRender();
@@ -1364,8 +1519,8 @@ class MillitonApp {
       return;
     }
 
-    // Selection tools (Rect or Lasso)
-    if (this.state.tool === 'select-rect' || this.state.tool === 'select-lasso') {
+    // Selection tools (Rect, Lasso, or Paint-style Crop)
+    if (this.state.tool === 'select-rect' || this.state.tool === 'select-lasso' || this.state.tool === 'select-crop') {
       // 1. Check if clicking a transform handle on existing selection
       if (this.state.selection && this.state.selection.bounds) {
         const handles = this.renderer.getSelectionHandlesScreen(this.state.view, this.state.selection.bounds);
@@ -1382,15 +1537,22 @@ class MillitonApp {
         }
       }
 
-      // 3. Start new marquee or lasso
+      // 3. Start new marquee, lasso, or crop-rect
       this.pointerMode = 'marquee';
       this.dragOriginCanvas = [cx, cy];
       if (this.state.tool === 'select-lasso') {
         this.state.marquee = { type: 'lasso', points: [[cx, cy]] };
       } else {
-        this.state.marquee = { type: 'rect', x0: cx, y0: cy, x1: cx, y1: cy };
+        this.state.marquee = {
+          type: 'rect',
+          crop: this.state.tool === 'select-crop',
+          x0: cx,
+          y0: cy,
+          x1: cx,
+          y1: cy,
+        };
       }
-      this.requestRender();
+      this.requestRender(false);
     }
   }
 
@@ -1546,9 +1708,13 @@ class MillitonApp {
     }
 
     if (mode === 'marquee' && this.state.marquee) {
-      this.finalizeMarqueeSelection(this.state.marquee, e.shiftKey);
+      if (this.state.marquee.crop) {
+        this.finalizeCropSelection(this.state.marquee);
+      } else {
+        this.finalizeMarqueeSelection(this.state.marquee, e.shiftKey);
+      }
       this.state.marquee = null;
-      this.requestRender();
+      this.requestRender(true);
       return;
     }
 
@@ -1643,6 +1809,137 @@ class MillitonApp {
       this.state.selection = { strokeIds, imageLayerIds, bounds: null };
       this.recomputeSelectionBounds();
     }
+    this.updateSelectionBar();
+  }
+
+  /**
+   * Paint-style crop selection: geometrically splits vector strokes at the rectangle boundary
+   * and slices intersecting image layers so only the region inside the box is selected/moved.
+   */
+  finalizeCropSelection(marquee) {
+    const mRect = {
+      minX: Math.min(marquee.x0, marquee.x1),
+      minY: Math.min(marquee.y0, marquee.y1),
+      maxX: Math.max(marquee.x0, marquee.x1),
+      maxY: Math.max(marquee.y0, marquee.y1),
+    };
+    if (mRect.maxX - mRect.minX < this.state.view.scale * 3 || mRect.maxY - mRect.minY < this.state.view.scale * 3) {
+      this.state.selection = null;
+      this.updateSelectionBar();
+      return;
+    }
+
+    let didMutate = false;
+    const ensureHistory = () => {
+      if (!didMutate) {
+        this.pushHistory();
+        didMutate = true;
+      }
+    };
+
+    const strokeIds = new Set();
+    const imageLayerIds = new Set();
+    const newImageLayers = [];
+
+    for (const layer of this.state.layers) {
+      if (layer.type === 'group') continue;
+      if (!this.isLayerEffectivelyVisible(layer) || this.isLayerEffectivelyLocked(layer)) continue;
+
+      if (layer.type === 'vector') {
+        const nextStrokes = [];
+        for (const s of layer.strokes || []) {
+          if (!s._bounds) s._bounds = getStrokeBounds(s);
+          if (!rectsIntersect(s._bounds, mRect)) {
+            nextStrokes.push(s);
+            continue;
+          }
+          const res = splitStrokeByRect(s, mRect, () => this.nextStrokeId++);
+          if (res.changed) ensureHistory();
+          for (const outS of res.outside) nextStrokes.push(outS);
+          for (const inS of res.inside) {
+            nextStrokes.push(inS);
+            strokeIds.add(inS.id);
+          }
+        }
+        layer.strokes = nextStrokes;
+      } else if (layer.type === 'image' && layer._img && layer._img.complete) {
+        const b = getImageLayerBounds(layer);
+        if (!rectsIntersect(b, mRect)) continue;
+        // If completely inside or rotated, select whole image; otherwise raster-slice like Paint
+        const isFullyInside = b.minX >= mRect.minX && b.maxX <= mRect.maxX && b.minY >= mRect.minY && b.maxY <= mRect.maxY;
+        if (isFullyInside || Math.abs(layer.rotation || 0) > 0.01) {
+          imageLayerIds.add(layer.id);
+        } else {
+          const ix0 = Math.max(layer.x, mRect.minX);
+          const iy0 = Math.max(layer.y, mRect.minY);
+          const ix1 = Math.min(layer.x + layer.width, mRect.maxX);
+          const iy1 = Math.min(layer.y + layer.height, mRect.maxY);
+          if (ix1 - ix0 > 1 && iy1 - iy0 > 1) {
+            ensureHistory();
+            const nw = layer._img.naturalWidth;
+            const nh = layer._img.naturalHeight;
+            const sx0 = Math.max(0, Math.floor(((ix0 - layer.x) / layer.width) * nw));
+            const sy0 = Math.max(0, Math.floor(((iy0 - layer.y) / layer.height) * nh));
+            const sx1 = Math.min(nw, Math.ceil(((ix1 - layer.x) / layer.width) * nw));
+            const sy1 = Math.min(nh, Math.ceil(((iy1 - layer.y) / layer.height) * nh));
+            const sw = Math.max(1, sx1 - sx0);
+            const sh = Math.max(1, sy1 - sy0);
+
+            // 1. Cut-out piece canvas
+            const pieceCanvas = document.createElement('canvas');
+            pieceCanvas.width = sw;
+            pieceCanvas.height = sh;
+            pieceCanvas.getContext('2d').drawImage(layer._img, sx0, sy0, sw, sh, 0, 0, sw, sh);
+            const pieceUrl = pieceCanvas.toDataURL('image/png');
+
+            // 2. Clear hole in original image
+            const remCanvas = document.createElement('canvas');
+            remCanvas.width = nw;
+            remCanvas.height = nh;
+            const rctx = remCanvas.getContext('2d');
+            rctx.drawImage(layer._img, 0, 0);
+            rctx.clearRect(sx0, sy0, sw, sh);
+            layer.dataUrl = remCanvas.toDataURL('image/png');
+            this.hydrateImageLayer(layer);
+
+            const pieceId = this.nextLayerId++;
+            const pieceLayer = {
+              id: pieceId,
+              type: 'image',
+              name: `${layer.name} (recorte)`,
+              visible: true,
+              alpha: layer.alpha,
+              locked: false,
+              parentId: layer.parentId ?? null,
+              x: ix0,
+              y: iy0,
+              width: ix1 - ix0,
+              height: iy1 - iy0,
+              rotation: 0,
+              flipX: !!layer.flipX,
+              flipY: !!layer.flipY,
+              dataUrl: pieceUrl,
+            };
+            this.hydrateImageLayer(pieceLayer);
+            newImageLayers.push(pieceLayer);
+            imageLayerIds.add(pieceId);
+          }
+        }
+      }
+    }
+
+    for (const nl of newImageLayers) {
+      this.state.layers.push(nl);
+    }
+
+    if (strokeIds.size === 0 && imageLayerIds.size === 0) {
+      this.state.selection = null;
+    } else {
+      this.state.selection = { strokeIds, imageLayerIds, bounds: null };
+      this.recomputeSelectionBounds();
+      this.setStatus('Recorte seleccionado (arrastra para mover, Ctrl+C para copiar).');
+    }
+    this.renderLayersList();
     this.updateSelectionBar();
   }
 
@@ -2171,6 +2468,7 @@ class MillitonApp {
         document.getElementById('menubar').classList.toggle('hidden');
       } else if (k === 's') this.setTool('select-rect');
       else if (k === 'k') this.setTool('select-lasso');
+      else if (k === 'c') this.setTool('select-crop');
       else if (k === 'u') this.setTool('shape');
       else if (k === 'h') this.setTool('pan');
       else if (k === '[') this.adjustActiveBrushSize(-3);
