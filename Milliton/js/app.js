@@ -26,6 +26,7 @@ import {
 } from './shapes.js';
 import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js';
+import { t, getShapeLabel } from './i18n.js';
 
 const SVG_ICONS = {
   eyeOn: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
@@ -450,12 +451,13 @@ class MillitonApp {
     try {
       const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
       return {
+        lang: ['es', 'en', 'pt'].includes(saved.lang) ? saved.lang : 'es',
         saveImages: saved.saveImages !== false,
         saveMode: saved.saveMode === 'sidecar' ? 'sidecar' : 'embedded',
         showDndShapes: !!saved.showDndShapes,
       };
     } catch {
-      return { saveImages: true, saveMode: 'embedded', showDndShapes: false };
+      return { lang: 'es', saveImages: true, saveMode: 'embedded', showDndShapes: false };
     }
   }
 
@@ -686,11 +688,13 @@ class MillitonApp {
 
     // Options modal
     const optionsModal = document.getElementById('options-modal');
+    const optLang = document.getElementById('opt-lang');
     const optShowDnd = document.getElementById('opt-show-dnd');
     const optSaveImages = document.getElementById('opt-save-images');
     const optModeGroup = document.getElementById('opt-mode-group');
 
     const syncModalControls = () => {
+      optLang.value = this.settings.lang || 'es';
       optShowDnd.checked = !!this.settings.showDndShapes;
       optSaveImages.checked = this.settings.saveImages;
       optModeGroup.classList.toggle('disabled', !optSaveImages.checked);
@@ -710,6 +714,7 @@ class MillitonApp {
       optionsModal.classList.add('hidden');
     });
     document.getElementById('btn-apply-options').addEventListener('click', () => {
+      this.settings.lang = optLang.value || 'es';
       this.settings.showDndShapes = optShowDnd.checked;
       this.settings.saveImages = optSaveImages.checked;
       const checked = optionsModal.querySelector('input[name="mlt-save-mode"]:checked');
@@ -717,7 +722,7 @@ class MillitonApp {
       this.persistSettings();
       this.applyOptionsToUI();
       optionsModal.classList.add('hidden');
-      this.setStatus('Opciones guardadas.');
+      this.setStatus(this.settings.lang === 'en' ? 'Options saved.' : this.settings.lang === 'pt' ? 'Opções salvas.' : 'Opciones guardadas.');
     });
     document.getElementById('btn-load-sidecar').addEventListener('click', () => {
       document.getElementById('file-open-sidecar').click();
@@ -749,7 +754,7 @@ class MillitonApp {
     const btnShapeFill = document.getElementById('btn-shape-fill');
     btnShapeFill.addEventListener('click', () => {
       this.state.shapeFilled = !this.state.shapeFilled;
-      btnShapeFill.textContent = this.state.shapeFilled ? 'Relleno: On' : 'Relleno: Off';
+      btnShapeFill.textContent = t(this.settings.lang, this.state.shapeFilled ? 'fill_on' : 'fill_off');
       btnShapeFill.classList.toggle('active', this.state.shapeFilled);
     });
 
@@ -839,6 +844,26 @@ class MillitonApp {
     this.requestRender();
   }
 
+  applyLanguage() {
+    const lang = this.settings.lang || 'es';
+    document.documentElement.lang = lang;
+    document.querySelectorAll('[data-i18n]').forEach((el) => {
+      el.textContent = t(lang, el.dataset.i18n);
+    });
+    document.querySelectorAll('[data-i18n-title]').forEach((el) => {
+      el.title = t(lang, el.dataset.i18nTitle);
+    });
+    document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
+      el.placeholder = t(lang, el.dataset.i18nPlaceholder);
+    });
+    const btnFill = document.getElementById('btn-shape-fill');
+    if (btnFill) btnFill.textContent = t(lang, this.state.shapeFilled ? 'fill_on' : 'fill_off');
+    const lblGrid = document.getElementById('lbl-grid');
+    if (lblGrid) {
+      lblGrid.textContent = t(lang, !this.state.gridEnabled ? 'grid_off' : this.state.gridType === 'hex' ? 'grid_hex' : 'grid_square');
+    }
+  }
+
   applyOptionsToUI() {
     const dndTab = document.getElementById('tab-dnd');
     if (dndTab) {
@@ -850,6 +875,7 @@ class MillitonApp {
         b.classList.toggle('active', b.dataset.cat === 'paint')
       );
     }
+    this.applyLanguage();
     this.renderShapesGrid();
   }
 
@@ -880,20 +906,24 @@ class MillitonApp {
 
   renderShapesGrid() {
     const grid = document.getElementById('shapes-grid');
+    const lang = this.settings.lang || 'es';
     const shapes = getAllShapes().filter((s) => s.category === this.state.shapeCategory);
     if (shapes.length === 0) {
       grid.innerHTML = `<div style="grid-column:1/-1;font-size:11px;color:#9a9a9a;padding:8px;text-align:center;">
-        Sin formas guardadas. Usa "+ Nueva" o selecciona trazos y pulsa "Guardar forma".
+        ${t(lang, 'shapes_empty')}
       </div>`;
       return;
     }
     grid.innerHTML = shapes
       .map(
-        (s) => `
-      <button class="shape-item ${this.state.shapeId === s.id ? 'active' : ''}" data-shape-id="${s.id}" title="${s.name}">
+        (s) => {
+          const label = getShapeLabel(s, lang);
+          return `
+      <button class="shape-item ${this.state.shapeId === s.id ? 'active' : ''}" data-shape-id="${s.id}" title="${label}">
         ${renderShapeSvg(s, 24)}
-        <span class="shape-item-label">${s.name}</span>
-      </button>`
+        <span class="shape-item-label">${label}</span>
+      </button>`;
+        }
       )
       .join('');
 
@@ -903,10 +933,11 @@ class MillitonApp {
         this.setTool('shape');
         this.renderShapesGrid();
         const sh = findShapeById(this.state.shapeId);
+        const label = getShapeLabel(sh, lang);
         this.setStatus(
           sh.isFreePolygon
-            ? 'Polígono libre: click por vértice, doble click o Enter para cerrar.'
-            : `${sh.name} — mantén Ctrl para bloquear proporción.`
+            ? (lang === 'en' ? 'Free polygon: click vertices, double-click or Enter to finish.' : lang === 'pt' ? 'Polígono livre: clique nos vértices, clique duplo ou Enter para fechar.' : 'Polígono libre: click por vértice, doble click o Enter para cerrar.')
+            : `${label} — ${t(lang, 'hint_ctrl_ratio')}`
         );
       });
     });
@@ -1483,19 +1514,20 @@ class MillitonApp {
   // ==================== VIEWPORT CONTROLS ====================
 
   cycleGrid() {
-    const btn = document.getElementById('btn-grid');
+    const lbl = document.getElementById('lbl-grid');
+    const lang = this.settings.lang || 'es';
     if (!this.state.gridEnabled) {
       this.state.gridEnabled = true;
       this.state.gridType = 'square';
-      btn.innerHTML = 'Grilla: Cuadrada<span>G</span>';
+      if (lbl) lbl.textContent = t(lang, 'grid_square');
     } else if (this.state.gridType === 'square') {
       this.state.gridType = 'hex';
-      btn.innerHTML = 'Grilla: Hexagonal<span>G</span>';
+      if (lbl) lbl.textContent = t(lang, 'grid_hex');
     } else {
       this.state.gridEnabled = false;
-      btn.innerHTML = 'Grilla: Desactivada<span>G</span>';
+      if (lbl) lbl.textContent = t(lang, 'grid_off');
     }
-    this.requestRender();
+    this.requestRender(true);
   }
 
   resetView() {

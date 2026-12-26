@@ -149,6 +149,10 @@ html, body {
   gap: 16px;
 }
 
+.menu-popup button em {
+  font-style: normal;
+}
+
 .menu-popup button span {
   color: var(--text-dim);
   font-size: 11px;
