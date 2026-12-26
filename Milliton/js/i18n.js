@@ -152,6 +152,8 @@ export const TRANSLATIONS = {
     se_saved_list: 'Guardadas',
     se_export: 'Exportar',
     se_import: 'Importar',
+    btn_shortcuts: 'Atajos',
+    sc_title: 'Atajos de teclado',
   },
 
   en: {
@@ -294,6 +296,8 @@ export const TRANSLATIONS = {
     se_saved_list: 'Saved',
     se_export: 'Export',
     se_import: 'Import',
+    btn_shortcuts: 'Shortcuts',
+    sc_title: 'Keyboard Shortcuts',
   },
 
   pt: {
@@ -436,6 +440,8 @@ export const TRANSLATIONS = {
     se_saved_list: 'Salvas',
     se_export: 'Exportar',
     se_import: 'Importar',
+    btn_shortcuts: 'Atalhos',
+    sc_title: 'Atalhos de teclado',
   },
 };
 

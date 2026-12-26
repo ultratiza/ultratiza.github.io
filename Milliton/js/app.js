@@ -800,6 +800,19 @@ class MillitonApp {
       document.getElementById('app').classList.toggle('hud-hidden');
     });
 
+    // Shortcuts modal
+    const scModal = document.getElementById('shortcuts-modal');
+    document.getElementById('btn-shortcuts').addEventListener('click', () => {
+      this.renderShortcutsModal();
+      scModal.classList.remove('hidden');
+    });
+    document.getElementById('btn-close-shortcuts').addEventListener('click', () => {
+      scModal.classList.add('hidden');
+    });
+    scModal.addEventListener('click', (e) => {
+      if (e.target === scModal) scModal.classList.add('hidden');
+    });
+
     // Options modal
     const optionsModal = document.getElementById('options-modal');
     const optLang = document.getElementById('opt-lang');
@@ -994,6 +1007,173 @@ class MillitonApp {
     else this.canvasEl.style.cursor = 'crosshair';
 
     this.requestRender();
+  }
+
+  renderShortcutsModal() {
+    const lang = this.settings.lang || 'es';
+    const data = {
+      es: [
+        {
+          title: 'Herramientas',
+          items: [
+            ['B / E / I', 'Pincel / Borrador / Cuentagotas'],
+            ['S / K', 'Selección rect. / Lazo (capa actual)'],
+            ['C', 'Recorte / Snap (todas las capas)'],
+            ['U / L / R', 'Formas / Línea / Rectángulo'],
+            ['T / F / H', 'Grilla batalla / Bote pintura / Mano'],
+          ],
+        },
+        {
+          title: 'Navegación y Vista',
+          items: [
+            ['Espacio + Arrastrar', 'Mover lienzo'],
+            ['Rueda / Ctrl + Arrastrar', 'Zoom'],
+            ['Ctrl + = / Ctrl + -', 'Acercar / Alejar'],
+            ['Alt + Arrastrar / Alt + Rueda', 'Rotar lienzo'],
+            ['` (mantener)', 'Peek Out (alejar temporalmente)'],
+            ['Ctrl + 0', 'Restablecer vista (100%, 0°)'],
+            ['G / M / Tab', 'Grilla / Menú / Ocultar HUD'],
+          ],
+        },
+        {
+          title: 'Pincel y Formas',
+          items: [
+            ['Shift + Mover mouse', 'Tamaño de pincel/forma (anclado)'],
+            ['[ / ]', 'Reducir / aumentar tamaño'],
+            ['1 – 9, 0', 'Opacidad 10% – 100%'],
+            ['Ctrl (al arrastrar)', 'Bloquear proporción / 15°'],
+            ['Rueda (al arrastrar forma)', 'Rotar forma ±15° en vivo'],
+            ['Enter / Doble click', 'Cerrar polígono libre'],
+          ],
+        },
+        {
+          title: 'Edición, Capas y Archivo',
+          items: [
+            ['Ctrl + Z / Ctrl + Y', 'Deshacer / Rehacer'],
+            ['Ctrl + C / X / V / D', 'Copiar / Cortar / Pegar / Duplicar'],
+            ['Supr / Esc', 'Eliminar selección / Deseleccionar'],
+            ['Ctrl + G', 'Agrupar capas seleccionadas'],
+            ['Ctrl / Shift + Click (Capas)', 'Selección múltiple de capas'],
+            ['Ctrl + N / O / S / Shift+S', 'Nuevo / Abrir / Guardar / Como'],
+            ['Ctrl + E / Ctrl + Shift + I', 'Exportar PNG (A4) / Importar imagen'],
+          ],
+        },
+      ],
+      en: [
+        {
+          title: 'Tools',
+          items: [
+            ['B / E / I', 'Brush / Eraser / Eyedropper'],
+            ['S / K', 'Rect / Lasso select (active layer)'],
+            ['C', 'Crop / Snap (all layers)'],
+            ['U / L / R', 'Shapes / Line / Rectangle'],
+            ['T / F / H', 'Battle Grid / Bucket Fill / Pan'],
+          ],
+        },
+        {
+          title: 'View & Navigation',
+          items: [
+            ['Space + Drag', 'Pan canvas'],
+            ['Wheel / Ctrl + Drag', 'Zoom'],
+            ['Ctrl + = / Ctrl + -', 'Zoom in / out'],
+            ['Alt + Drag / Alt + Wheel', 'Rotate canvas'],
+            ['` (hold)', 'Peek Out'],
+            ['Ctrl + 0', 'Reset view (100%, 0°)'],
+            ['G / M / Tab', 'Grid / Menu bar / Hide HUD'],
+          ],
+        },
+        {
+          title: 'Brush & Shapes',
+          items: [
+            ['Shift + Move mouse', 'Resize brush/shape (anchored)'],
+            ['[ / ]', 'Decrease / increase size'],
+            ['1 – 9, 0', 'Opacity 10% – 100%'],
+            ['Ctrl (while dragging)', 'Lock aspect ratio / 15°'],
+            ['Wheel (dragging shape)', 'Rotate shape ±15° live'],
+            ['Enter / Double-click', 'Finish free polygon'],
+          ],
+        },
+        {
+          title: 'Edit, Layers & File',
+          items: [
+            ['Ctrl + Z / Ctrl + Y', 'Undo / Redo'],
+            ['Ctrl + C / X / V / D', 'Copy / Cut / Paste / Duplicate'],
+            ['Del / Esc', 'Delete selection / Deselect'],
+            ['Ctrl + G', 'Group selected layers'],
+            ['Ctrl / Shift + Click (Layers)', 'Multi-select layers'],
+            ['Ctrl + N / O / S / Shift+S', 'New / Open / Save / Save As'],
+            ['Ctrl + E / Ctrl + Shift + I', 'Export PNG (A4) / Import image'],
+          ],
+        },
+      ],
+      pt: [
+        {
+          title: 'Ferramentas',
+          items: [
+            ['B / E / I', 'Pincel / Borracha / Conta-gotas'],
+            ['S / K', 'Seleção ret. / Laço (camada atual)'],
+            ['C', 'Recorte / Snap (todas as camadas)'],
+            ['U / L / R', 'Formas / Linha / Retângulo'],
+            ['T / F / H', 'Grade batalha / Balde / Mão'],
+          ],
+        },
+        {
+          title: 'Navegação e Visualização',
+          items: [
+            ['Espaço + Arrastar', 'Mover tela'],
+            ['Roda / Ctrl + Arrastar', 'Zoom'],
+            ['Ctrl + = / Ctrl + -', 'Aproximar / Afastar'],
+            ['Alt + Arrastar / Alt + Roda', 'Girar tela'],
+            ['` (segurar)', 'Peek Out'],
+            ['Ctrl + 0', 'Redefinir vista (100%, 0°)'],
+            ['G / M / Tab', 'Grade / Menu / Ocultar HUD'],
+          ],
+        },
+        {
+          title: 'Pincel e Formas',
+          items: [
+            ['Shift + Mover mouse', 'Tamanho do pincel/forma (ancorado)'],
+            ['[ / ]', 'Diminuir / aumentar tamanho'],
+            ['1 – 9, 0', 'Opacidade 10% – 100%'],
+            ['Ctrl (ao arrastar)', 'Travar proporção / 15°'],
+            ['Roda (arrastando forma)', 'Girar forma ±15° ao vivo'],
+            ['Enter / Clique duplo', 'Fechar polígono livre'],
+          ],
+        },
+        {
+          title: 'Edição, Camadas e Arquivo',
+          items: [
+            ['Ctrl + Z / Ctrl + Y', 'Desfazer / Refazer'],
+            ['Ctrl + C / X / V / D', 'Copiar / Recortar / Colar / Duplicar'],
+            ['Del / Esc', 'Excluir seleção / Desmarcar'],
+            ['Ctrl + G', 'Agrupar camadas selecionadas'],
+            ['Ctrl / Shift + Clique (Camadas)', 'Seleção múltipla de camadas'],
+            ['Ctrl + N / O / S / Shift+S', 'Novo / Abrir / Salvar / Como'],
+            ['Ctrl + E / Ctrl + Shift + I', 'Exportar PNG (A4) / Importar imagem'],
+          ],
+        },
+      ],
+    };
+    const cats = data[lang] || data.es;
+    const container = document.getElementById('shortcuts-content');
+    if (!container) return;
+    container.innerHTML = cats
+      .map(
+        (cat) => `
+      <div class="sc-cat">
+        <div class="sc-cat-title">${cat.title}</div>
+        ${cat.items
+          .map(
+            ([k, desc]) => `
+          <div class="sc-row">
+            <span class="sc-key">${k}</span>
+            <span class="sc-desc">${desc}</span>
+          </div>`
+          )
+          .join('')}
+      </div>`
+      )
+      .join('');
   }
 
   applyLanguage() {
@@ -3091,6 +3271,18 @@ class MillitonApp {
         this.state.view.scale = Math.min(1 << 22, this.state.view.scale * 4);
         this.updateViewStatus();
         this.requestRender(true);
+        return;
+      }
+
+      if (e.key === 'F1') {
+        e.preventDefault();
+        const scModal = document.getElementById('shortcuts-modal');
+        if (scModal.classList.contains('hidden')) {
+          this.renderShortcutsModal();
+          scModal.classList.remove('hidden');
+        } else {
+          scModal.classList.add('hidden');
+        }
         return;
       }
 
