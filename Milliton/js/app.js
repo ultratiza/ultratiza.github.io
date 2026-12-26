@@ -308,7 +308,7 @@ class MillitonApp {
     this.renderer = new CanvasRenderer(this.canvasEl);
 
     this.settings = this.loadSettings();
-    this.docName = 'Sin título.mlt';
+    this.docName = 'Untitled.mlt';
     this.fileHandle = null;
     this.nativeFilePath = null;
     this.desktopToken = new URLSearchParams(window.location.search).get('token') || null;
@@ -506,13 +506,13 @@ class MillitonApp {
     try {
       const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
       return {
-        lang: ['es', 'en', 'pt'].includes(saved.lang) ? saved.lang : 'es',
+        lang: ['es', 'en', 'pt'].includes(saved.lang) ? saved.lang : 'en',
         saveImages: saved.saveImages !== false,
         saveMode: saved.saveMode === 'sidecar' ? 'sidecar' : 'embedded',
         showDndShapes: !!saved.showDndShapes,
       };
     } catch {
-      return { lang: 'es', saveImages: true, saveMode: 'embedded', showDndShapes: false };
+      return { lang: 'en', saveImages: true, saveMode: 'embedded', showDndShapes: false };
     }
   }
 
@@ -522,7 +522,7 @@ class MillitonApp {
 
   initNewDocument(pushUndo = true) {
     if (pushUndo) this.pushHistory();
-    this.docName = 'Sin título.mlt';
+    this.docName = 'Untitled.mlt';
     this.fileHandle = null;
     this.nativeFilePath = null;
     this.nextLayerId = 2;
@@ -863,7 +863,7 @@ class MillitonApp {
     const optModeGroup = document.getElementById('opt-mode-group');
 
     const syncModalControls = () => {
-      optLang.value = this.settings.lang || 'es';
+      optLang.value = this.settings.lang || 'en';
       optShowDnd.checked = !!this.settings.showDndShapes;
       optSaveImages.checked = this.settings.saveImages;
       optModeGroup.classList.toggle('disabled', !optSaveImages.checked);
@@ -883,7 +883,7 @@ class MillitonApp {
       optionsModal.classList.add('hidden');
     });
     document.getElementById('btn-apply-options').addEventListener('click', () => {
-      this.settings.lang = optLang.value || 'es';
+      this.settings.lang = optLang.value || 'en';
       this.settings.showDndShapes = optShowDnd.checked;
       this.settings.saveImages = optSaveImages.checked;
       const checked = optionsModal.querySelector('input[name="mlt-save-mode"]:checked');
@@ -1333,7 +1333,7 @@ class MillitonApp {
   }
 
   applyLanguage() {
-    const lang = this.settings.lang || 'es';
+    const lang = this.settings.lang || 'en';
     document.documentElement.lang = lang;
     document.querySelectorAll('[data-i18n]').forEach((el) => {
       el.textContent = t(lang, el.dataset.i18n);
