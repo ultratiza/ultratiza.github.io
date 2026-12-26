@@ -26,7 +26,7 @@ import {
 } from './shapes.js';
 import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js?v=20261226d';
-import { t, getShapeLabel } from './i18n.js?v=20261226f';
+import { t, getShapeLabel } from './i18n.js?v=20261226i';
 import { ToolbarManager } from './toolbar.js?v=20261226f';
 import {
   generateBattleGridPaths,
@@ -472,14 +472,20 @@ class MillitonApp {
 
   scheduleAutoSave() {
     this.saveCameraStateSync();
+    if (!this.settings.autoSave) return;
     clearTimeout(this.autoSaveTimer);
     this.autoSaveTimer = setTimeout(() => {
       this.autoSaveTimer = null;
-      this.saveTempStateToIdb();
-    }, 250);
+      if (window.requestIdleCallback) {
+        window.requestIdleCallback(() => this.saveTempStateToIdb(), { timeout: 2000 });
+      } else {
+        this.saveTempStateToIdb();
+      }
+    }, 3500);
   }
 
   saveTempStateToIdb() {
+    if (!this.settings.autoSave) return;
     try {
       const extData = buildMillitonExtension(this.state.layers);
       const doc = {
@@ -497,13 +503,15 @@ class MillitonApp {
         embedExtension: true,
         extensionData: extData,
       });
+      const totalStrokes = this.state.layers.reduce((acc, l) => acc + (l.strokes ? l.strokes.length : 0), 0);
+      const histLimit = totalStrokes > 1500 ? 0 : 4;
       idbSaveLastCanvas({
         name: this.docName,
         bytes: new Uint8Array(mltBytes),
         handle: this.fileHandle || null,
         nativeFilePath: this.nativeFilePath || null,
-        undoStack: this.undoStack.slice(-MAX_PERSISTED_HISTORY),
-        redoStack: this.redoStack.slice(-MAX_PERSISTED_HISTORY),
+        undoStack: histLimit > 0 ? this.undoStack.slice(-histLimit) : [],
+        redoStack: histLimit > 0 ? this.redoStack.slice(-histLimit) : [],
       });
     } catch (err) {
       console.warn('Autosave temporal falló:', err);
@@ -610,9 +618,10 @@ class MillitonApp {
         saveImages: saved.saveImages !== false,
         saveMode: saved.saveMode === 'sidecar' ? 'sidecar' : 'embedded',
         showDndShapes: !!saved.showDndShapes,
+        autoSave: !!saved.autoSave,
       };
     } catch {
-      return { lang: 'en', saveImages: true, saveMode: 'embedded', showDndShapes: false };
+      return { lang: 'en', saveImages: true, saveMode: 'embedded', showDndShapes: false, autoSave: false };
     }
   }
 
@@ -1019,12 +1028,14 @@ class MillitonApp {
     const optionsModal = document.getElementById('options-modal');
     const optLang = document.getElementById('opt-lang');
     const optShowDnd = document.getElementById('opt-show-dnd');
+    const optAutoSave = document.getElementById('opt-autosave');
     const optSaveImages = document.getElementById('opt-save-images');
     const optModeGroup = document.getElementById('opt-mode-group');
 
     const syncModalControls = () => {
       optLang.value = this.settings.lang || 'en';
       optShowDnd.checked = !!this.settings.showDndShapes;
+      optAutoSave.checked = !!this.settings.autoSave;
       optSaveImages.checked = this.settings.saveImages;
       optModeGroup.classList.toggle('disabled', !optSaveImages.checked);
       optionsModal.querySelectorAll('input[name="mlt-save-mode"]').forEach((r) => {
@@ -1045,6 +1056,7 @@ class MillitonApp {
     document.getElementById('btn-apply-options').addEventListener('click', () => {
       this.settings.lang = optLang.value || 'en';
       this.settings.showDndShapes = optShowDnd.checked;
+      this.settings.autoSave = optAutoSave.checked;
       this.settings.saveImages = optSaveImages.checked;
       const checked = optionsModal.querySelector('input[name="mlt-save-mode"]:checked');
       if (checked) this.settings.saveMode = checked.value;

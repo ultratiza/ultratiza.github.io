@@ -368,6 +368,13 @@
         <div class="opt-section">
           <div class="opt-heading" data-i18n="opt_mlt_section">Guardado de archivos .mlt e imágenes</div>
           <label class="opt-row">
+            <input id="opt-autosave" type="checkbox" />
+            <div>
+              <b data-i18n="opt_autosave">Autoguardado temporal (protección contra F5)</b>
+              <span data-i18n="opt_autosave_desc">Guarda cambios automáticamente en el navegador para no perderlos al recargar. Desactívalo en mapas muy grandes para evitar lag.</span>
+            </div>
+          </label>
+          <label class="opt-row">
             <input id="opt-save-images" type="checkbox" checked />
             <div>
               <b data-i18n="opt_save_images">Guardar capas de imágenes importadas</b>
@@ -613,6 +620,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=20261226h"></script>
+  <script type="module" src="js/app.js?v=20261226i"></script>
 </body>
 </html>
