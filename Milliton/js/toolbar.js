@@ -210,6 +210,23 @@ export class ToolbarManager {
     this.flyout.style.top = `${top}px`;
   }
 
+  activateSlotByIndex(idx) {
+    const slots = this.getSlots();
+    if (idx < 0 || idx >= slots.length) return false;
+    const slot = slots[idx];
+    const hasFlyout = slot.length > 1;
+    const groupName = TOOL_DEFS[slot[0]]?.group;
+    let targetId = slot[0];
+    if (hasFlyout && groupName && slot.includes(this.activeInSlot[groupName])) {
+      targetId = this.activeInSlot[groupName];
+    }
+    if (TOOL_DEFS[targetId]) {
+      this.app.setTool(targetId);
+      return true;
+    }
+    return false;
+  }
+
   render() {
     if (!this.container) return;
     const lang = this.app.settings.lang || 'es';

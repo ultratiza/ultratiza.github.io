@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Milliton</title>
-  <link rel="stylesheet" href="styles.css?v=20261227g" />
+  <link rel="stylesheet" href="styles.css?v=20261227h" />
 </head>
 <body>
   <div id="app">
@@ -610,7 +610,11 @@
 
   <!-- EXPORT SNAP REGION OVERLAY -->
   <div id="export-snap-overlay" class="export-snap-overlay hidden">
-    <div class="export-snap-banner" data-i18n="png_snap_hint">Drag to select export region (Esc to cancel)</div>
+    <div class="export-snap-banner">
+      <span id="export-snap-hint-text" data-i18n="png_snap_hint">Drag to select export region · Wheel = zoom · Space+Drag = pan</span>
+      <button id="btn-snap-confirm" type="button" class="flat-btn primary sm hidden">OK (Enter)</button>
+      <button id="btn-snap-cancel" type="button" class="flat-btn sm">Esc</button>
+    </div>
     <canvas id="export-snap-canvas"></canvas>
   </div>
 
@@ -618,9 +622,14 @@
   <div id="exp-fullscreen-modal" class="exp-fs-modal hidden">
     <div class="exp-fs-bar">
       <span id="exp-fs-meta"></span>
-      <button id="btn-close-exp-fs" class="flat-btn sm" title="Close (Esc)">&times;</button>
+      <div class="exp-fs-controls">
+        <button id="exp-fs-zoom-out" type="button" class="flat-btn xs" title="Zoom out">-</button>
+        <button id="exp-fs-zoom-reset" type="button" class="flat-btn xs" title="Reset zoom">100%</button>
+        <button id="exp-fs-zoom-in" type="button" class="flat-btn xs" title="Zoom in">+</button>
+        <button id="btn-close-exp-fs" type="button" class="flat-btn sm" title="Close (Esc)">&times;</button>
+      </div>
     </div>
-    <div class="exp-fs-stage">
+    <div id="exp-fs-stage" class="exp-fs-stage">
       <canvas id="exp-fullscreen-canvas"></canvas>
     </div>
   </div>
@@ -758,6 +767,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=20261227g"></script>
+  <script type="module" src="js/app.js?v=20261227h"></script>
 </body>
 </html>

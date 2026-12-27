@@ -1779,10 +1779,14 @@ input[type="range"] {
   background: var(--bg-panel);
   border: 1px solid var(--border-active);
   color: var(--text);
-  padding: 5px 12px;
+  padding: 5px 10px;
   font-size: 12px;
   z-index: 141;
-  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+  cursor: default;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
 }
 
@@ -1806,18 +1810,28 @@ input[type="range"] {
   color: var(--text);
 }
 
+.exp-fs-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .exp-fs-stage {
   flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 16px;
-  overflow: auto;
-  cursor: zoom-out;
+  overflow: hidden;
+  cursor: grab;
+}
+
+.exp-fs-stage.panning {
+  cursor: grabbing;
 }
 
 .exp-fs-stage canvas {
-  max-width: 100%;
-  max-height: 100%;
+  transform-origin: center center;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.7);
+  will-change: transform;
 }

@@ -28,7 +28,7 @@ import {
 import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js?v=20261227c';
 import { t, getShapeLabel } from './i18n.js?v=20261227g';
-import { ToolbarManager } from './toolbar.js?v=20261227f';
+import { ToolbarManager } from './toolbar.js?v=20261227h';
 import {
   generateBattleGridPaths,
   drawExportBattleGrid,
@@ -933,12 +933,76 @@ class MillitonApp {
       this.updateA4ExportPreview();
     });
 
-    // Click export preview -> open fullscreen lightbox
+    // Click export preview -> open fullscreen lightbox with interactive zoom & pan
     const expFsModal = document.getElementById('exp-fullscreen-modal');
+    const expFsStage = document.getElementById('exp-fs-stage');
+    const expFsCanvas = document.getElementById('exp-fullscreen-canvas');
+    const expFsResetBtn = document.getElementById('exp-fs-zoom-reset');
+    this._expFsView = { zoom: 1, tx: 0, ty: 0 };
+
+    const applyExpFsTransform = () => {
+      if (!expFsCanvas) return;
+      const { zoom, tx, ty } = this._expFsView;
+      expFsCanvas.style.transform = `translate(${tx}px, ${ty}px) scale(${zoom})`;
+      if (expFsResetBtn) expFsResetBtn.textContent = `${Math.round(zoom * 100)}%`;
+    };
+    this._applyExpFsTransform = applyExpFsTransform;
+
     const closeExpFs = () => expFsModal?.classList.add('hidden');
     document.getElementById('a4-preview-canvas')?.addEventListener('click', () => this.openExportFullscreenPreview());
     document.getElementById('btn-close-exp-fs')?.addEventListener('click', closeExpFs);
-    expFsModal?.querySelector('.exp-fs-stage')?.addEventListener('click', closeExpFs);
+    document.getElementById('exp-fs-zoom-in')?.addEventListener('click', () => {
+      this._expFsView.zoom = Math.min(8, this._expFsView.zoom * 1.25);
+      applyExpFsTransform();
+    });
+    document.getElementById('exp-fs-zoom-out')?.addEventListener('click', () => {
+      this._expFsView.zoom = Math.max(0.25, this._expFsView.zoom / 1.25);
+      applyExpFsTransform();
+    });
+    expFsResetBtn?.addEventListener('click', () => {
+      this._expFsView = { zoom: 1, tx: 0, ty: 0 };
+      applyExpFsTransform();
+    });
+
+    if (expFsStage) {
+      expFsStage.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+        this._expFsView.zoom = Math.max(0.25, Math.min(8, this._expFsView.zoom * factor));
+        applyExpFsTransform();
+      }, { passive: false });
+
+      let fsPanning = false;
+      let fsStartX = 0, fsStartY = 0, fsOrigTx = 0, fsOrigTy = 0;
+      let fsMoved = false;
+      expFsStage.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 && e.button !== 1) return;
+        fsPanning = true;
+        fsMoved = false;
+        fsStartX = e.clientX;
+        fsStartY = e.clientY;
+        fsOrigTx = this._expFsView.tx;
+        fsOrigTy = this._expFsView.ty;
+        expFsStage.classList.add('panning');
+      });
+      window.addEventListener('pointermove', (e) => {
+        if (!fsPanning) return;
+        const dx = e.clientX - fsStartX;
+        const dy = e.clientY - fsStartY;
+        if (Math.hypot(dx, dy) > 4) fsMoved = true;
+        this._expFsView.tx = fsOrigTx + dx;
+        this._expFsView.ty = fsOrigTy + dy;
+        applyExpFsTransform();
+      });
+      window.addEventListener('pointerup', (e) => {
+        if (!fsPanning) return;
+        fsPanning = false;
+        expFsStage.classList.remove('panning');
+        // Clicking empty backdrop without dragging closes lightbox
+        if (!fsMoved && e.target === expFsStage) closeExpFs();
+      });
+    }
+
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && expFsModal && !expFsModal.classList.contains('hidden')) {
         closeExpFs();
@@ -2270,6 +2334,7 @@ class MillitonApp {
         {
           title: 'Herramientas',
           items: [
+            ['1 – 9, 0', 'Cambiar entre las 10 primeras herramientas'],
             ['V', 'Puntero (ir a capa / rotar solapadas)'],
             ['B / E / I', 'Pincel / Borrador / Cuentagotas'],
             ['S / K', 'Selección rect. / Lazo (capa actual)'],
@@ -2319,6 +2384,7 @@ class MillitonApp {
         {
           title: 'Tools',
           items: [
+            ['1 – 9, 0', 'Switch between first 10 toolbar tools'],
             ['V', 'Pointer (pick layer / cycle overlapping)'],
             ['B / E / I', 'Brush / Eraser / Eyedropper'],
             ['S / K', 'Rect / Lasso select (active layer)'],
@@ -2368,6 +2434,7 @@ class MillitonApp {
         {
           title: 'Ferramentas',
           items: [
+            ['1 – 9, 0', 'Alternar entre as 10 primeiras ferramentas'],
             ['V', 'Ponteiro (ir para camada / alternar sobrepostas)'],
             ['B / E / I', 'Pincel / Borracha / Conta-gotas'],
             ['S / K', 'Seleção ret. / Laço (camada atual)'],
@@ -5405,12 +5472,10 @@ class MillitonApp {
         }
       }
 
-      // Milton: Number keys 1-9, 0 set brush opacity (10% .. 100%)
+      // Number keys 1-9, 0 -> switch between first 10 toolbar tools
       if (e.key >= '0' && e.key <= '9') {
-        const pct = e.key === '0' ? 100 : parseInt(e.key, 10) * 10;
-        this.state.opacity = pct / 100;
-        this.syncQuickSliders();
-        this.setStatus(`Opacidad: ${pct}%`);
+        const idx = e.key === '0' ? 9 : parseInt(e.key, 10) - 1;
+        this.toolbar?.activateSlotByIndex(idx);
         return;
       }
 
@@ -5916,6 +5981,8 @@ class MillitonApp {
     const modal = document.getElementById('export-png-modal');
     const overlay = document.getElementById('export-snap-overlay');
     const snapCanvas = document.getElementById('export-snap-canvas');
+    const btnConfirm = document.getElementById('btn-snap-confirm');
+    const btnCancel = document.getElementById('btn-snap-cancel');
     if (!overlay || !snapCanvas) return;
 
     modal.classList.add('hidden');
@@ -5924,95 +5991,278 @@ class MillitonApp {
     snapCanvas.height = window.innerHeight;
     const ctx = snapCanvas.getContext('2d');
 
-    let dragging = false;
-    let x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    // Keep crop box in canvas coordinates so wheel zoom & pan keep it anchored to the artwork!
+    let box = this.exportRegion
+      ? {
+          minX: this.exportRegion.cx - this.exportRegion.canvasW / 2,
+          maxX: this.exportRegion.cx + this.exportRegion.canvasW / 2,
+          minY: this.exportRegion.cy - this.exportRegion.canvasH / 2,
+          maxY: this.exportRegion.cy + this.exportRegion.canvasH / 2,
+        }
+      : null;
+
+    let mode = null; // 'draw' | 'move' | 'nw'|'n'|'ne'|'e'|'se'|'s'|'sw'|'w' | 'pan'
+    let dragStartScreen = [0, 0];
+    let dragStartCanvas = [0, 0];
+    let origBox = null;
+    let panOrigCenter = null;
+
+    const getBoxScreen = () => {
+      if (!box) return null;
+      const rect = this.canvasEl.getBoundingClientRect();
+      const [sx0, sy0] = canvasToScreen(this.state.view, box.minX, box.minY);
+      const [sx1, sy1] = canvasToScreen(this.state.view, box.maxX, box.maxY);
+      const x0 = Math.min(sx0, sx1) + rect.left;
+      const y0 = Math.min(sy0, sy1) + rect.top;
+      const x1 = Math.max(sx0, sx1) + rect.left;
+      const y1 = Math.max(sy0, sy1) + rect.top;
+      return { x0, y0, x1, y1, w: x1 - x0, h: y1 - y0 };
+    };
+
+    const getHandles = (sr) => {
+      if (!sr) return [];
+      const mx = (sr.x0 + sr.x1) / 2;
+      const my = (sr.y0 + sr.y1) / 2;
+      return [
+        { id: 'nw', x: sr.x0, y: sr.y0, cursor: 'nwse-resize' },
+        { id: 'n', x: mx, y: sr.y0, cursor: 'ns-resize' },
+        { id: 'ne', x: sr.x1, y: sr.y0, cursor: 'nesw-resize' },
+        { id: 'e', x: sr.x1, y: my, cursor: 'ew-resize' },
+        { id: 'se', x: sr.x1, y: sr.y1, cursor: 'nwse-resize' },
+        { id: 's', x: mx, y: sr.y1, cursor: 'ns-resize' },
+        { id: 'sw', x: sr.x0, y: sr.y1, cursor: 'nesw-resize' },
+        { id: 'w', x: sr.x0, y: my, cursor: 'ew-resize' },
+      ];
+    };
+
+    const syncConfirmBtn = () => {
+      if (btnConfirm) btnConfirm.classList.toggle('hidden', !box);
+    };
 
     const drawOverlay = () => {
+      if (snapCanvas.width !== window.innerWidth || snapCanvas.height !== window.innerHeight) {
+        snapCanvas.width = window.innerWidth;
+        snapCanvas.height = window.innerHeight;
+      }
       ctx.clearRect(0, 0, snapCanvas.width, snapCanvas.height);
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
       ctx.fillRect(0, 0, snapCanvas.width, snapCanvas.height);
-      if (dragging) {
-        const rx = Math.min(x0, x1);
-        const ry = Math.min(y0, y1);
-        const rw = Math.abs(x1 - x0);
-        const rh = Math.abs(y1 - y0);
-        ctx.clearRect(rx, ry, rw, rh);
+
+      const sr = getBoxScreen();
+      if (sr && sr.w > 2 && sr.h > 2) {
+        ctx.clearRect(sr.x0, sr.y0, sr.w, sr.h);
         ctx.strokeStyle = '#6897cf';
         ctx.lineWidth = 1.5;
         ctx.setLineDash([5, 3]);
-        ctx.strokeRect(rx + 0.5, ry + 0.5, rw - 1, rh - 1);
+        ctx.strokeRect(sr.x0 + 0.5, sr.y0 + 0.5, sr.w - 1, sr.h - 1);
         ctx.setLineDash([]);
+
+        // Draw 8 resize handles
+        for (const h of getHandles(sr)) {
+          ctx.fillStyle = '#ffffff';
+          ctx.strokeStyle = '#3b6ea5';
+          ctx.lineWidth = 1.2;
+          ctx.fillRect(h.x - 4, h.y - 4, 8, 8);
+          ctx.strokeRect(h.x - 4, h.y - 4, 8, 8);
+        }
+
+        // Dimensions badge
+        const pxW = Math.round(sr.w);
+        const pxH = Math.round(sr.h);
+        const label = `${pxW} × ${pxH} px`;
+        ctx.font = '11px "Segoe UI", system-ui, sans-serif';
+        const tw = ctx.measureText(label).width + 10;
+        const lx = Math.max(6, Math.min(snapCanvas.width - tw - 6, sr.x0));
+        const ly = sr.y0 > 26 ? sr.y0 - 20 : sr.y1 + 6;
+        ctx.fillStyle = 'rgba(24, 24, 28, 0.88)';
+        ctx.fillRect(lx, ly, tw, 17);
+        ctx.fillStyle = '#e5e7eb';
+        ctx.fillText(label, lx + 5, ly + 12);
       }
+      syncConfirmBtn();
     };
     drawOverlay();
 
     const cleanup = () => {
       overlay.classList.add('hidden');
       overlay.removeEventListener('pointerdown', onDown);
+      overlay.removeEventListener('wheel', onSnapWheel);
+      btnConfirm?.removeEventListener('click', confirmSnap);
+      btnCancel?.removeEventListener('click', cancelSnap);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('keydown', onKey);
     };
 
-    const onKey = (e) => {
-      if (e.key === 'Escape') {
-        cleanup();
-        modal.classList.remove('hidden');
-      }
-    };
-
-    const onDown = (e) => {
-      if (e.button !== 0) return;
-      dragging = true;
-      x0 = x1 = e.clientX;
-      y0 = y1 = e.clientY;
-      drawOverlay();
-    };
-
-    const onMove = (e) => {
-      if (!dragging) return;
-      x1 = e.clientX;
-      y1 = e.clientY;
-      drawOverlay();
-    };
-
-    const onUp = (e) => {
-      if (!dragging) return;
-      dragging = false;
-      x1 = e.clientX;
-      y1 = e.clientY;
-      cleanup();
-
-      const rect = this.canvasEl.getBoundingClientRect();
-      const sx0 = Math.min(x0, x1) - rect.left;
-      const sy0 = Math.min(y0, y1) - rect.top;
-      const sx1 = Math.max(x0, x1) - rect.left;
-      const sy1 = Math.max(y0, y1) - rect.top;
-      const screenW = sx1 - sx0;
-      const screenH = sy1 - sy0;
-
-      if (screenW >= 12 && screenH >= 12) {
-        const [cx, cy] = screenToCanvas(this.state.view, (sx0 + sx1) / 2, (sy0 + sy1) / 2);
-        this.exportRegion = {
-          cx,
-          cy,
-          canvasW: screenW * this.state.view.scale,
-          canvasH: screenH * this.state.view.scale,
-          screenW,
-          screenH,
-        };
-        if (this.exportFormatMode === 'free') {
-          document.getElementById('png-width').value = Math.max(64, Math.round(screenW));
-          document.getElementById('png-height').value = Math.max(64, Math.round(screenH));
+    const confirmSnap = () => {
+      if (box) {
+        const cw = Math.abs(box.maxX - box.minX);
+        const ch = Math.abs(box.maxY - box.minY);
+        const screenW = cw / this.state.view.scale;
+        const screenH = ch / this.state.view.scale;
+        if (screenW >= 8 && screenH >= 8) {
+          this.exportRegion = {
+            cx: (box.minX + box.maxX) / 2,
+            cy: (box.minY + box.maxY) / 2,
+            canvasW: cw,
+            canvasH: ch,
+            screenW,
+            screenH,
+          };
+          if (this.exportFormatMode === 'free') {
+            document.getElementById('png-width').value = Math.max(64, Math.round(screenW));
+            document.getElementById('png-height').value = Math.max(64, Math.round(screenH));
+          }
         }
       }
-
+      cleanup();
       modal.classList.remove('hidden');
       if (this._syncExportPresetBtns) this._syncExportPresetBtns();
       this.updateA4ExportPreview();
     };
 
+    const cancelSnap = () => {
+      cleanup();
+      modal.classList.remove('hidden');
+    };
+
+    const onSnapWheel = (e) => {
+      this.onWheel(e);
+      requestAnimationFrame(drawOverlay);
+    };
+
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        cancelSnap();
+      } else if (e.key === 'Enter' && box) {
+        e.preventDefault();
+        confirmSnap();
+      }
+    };
+
+    const clientToCanvas = (clientX, clientY) => {
+      const rect = this.canvasEl.getBoundingClientRect();
+      return screenToCanvas(this.state.view, clientX - rect.left, clientY - rect.top);
+    };
+
+    const onDown = (e) => {
+      if (e.target.closest('.export-snap-banner')) return;
+      if (e.button === 1 || this.isSpaceDown) {
+        mode = 'pan';
+        dragStartScreen = [e.clientX, e.clientY];
+        panOrigCenter = [...this.state.view.panCenter];
+        overlay.style.cursor = 'grabbing';
+        return;
+      }
+      if (e.button !== 0) return;
+
+      const sr = getBoxScreen();
+      if (sr) {
+        const hitH = getHandles(sr).find((h) => Math.hypot(h.x - e.clientX, h.y - e.clientY) <= 10);
+        if (hitH) {
+          mode = hitH.id;
+          dragStartCanvas = clientToCanvas(e.clientX, e.clientY);
+          origBox = { ...box };
+          return;
+        }
+        if (e.clientX >= sr.x0 && e.clientX <= sr.x1 && e.clientY >= sr.y0 && e.clientY <= sr.y1) {
+          mode = 'move';
+          dragStartCanvas = clientToCanvas(e.clientX, e.clientY);
+          origBox = { ...box };
+          overlay.style.cursor = 'move';
+          return;
+        }
+      }
+
+      // Start drawing a fresh crop box
+      mode = 'draw';
+      const [cx, cy] = clientToCanvas(e.clientX, e.clientY);
+      dragStartCanvas = [cx, cy];
+      box = { minX: cx, maxX: cx, minY: cy, maxY: cy };
+      drawOverlay();
+    };
+
+    const onMove = (e) => {
+      if (!mode) {
+        // Hover cursor feedback over handles / box
+        const sr = getBoxScreen();
+        if (sr) {
+          const hitH = getHandles(sr).find((h) => Math.hypot(h.x - e.clientX, h.y - e.clientY) <= 10);
+          if (hitH) overlay.style.cursor = hitH.cursor;
+          else if (e.clientX >= sr.x0 && e.clientX <= sr.x1 && e.clientY >= sr.y0 && e.clientY <= sr.y1) overlay.style.cursor = 'move';
+          else overlay.style.cursor = 'crosshair';
+        } else {
+          overlay.style.cursor = 'crosshair';
+        }
+        return;
+      }
+
+      if (mode === 'pan' && panOrigCenter) {
+        const dx = e.clientX - dragStartScreen[0];
+        const dy = e.clientY - dragStartScreen[1];
+        const cos = Math.cos(this.state.view.angle);
+        const sin = Math.sin(this.state.view.angle);
+        const rdx = dx * cos - dy * sin;
+        const rdy = dx * sin + dy * cos;
+        this.state.view.panCenter = [
+          panOrigCenter[0] - rdx * this.state.view.scale,
+          panOrigCenter[1] - rdy * this.state.view.scale,
+        ];
+        this.requestRender(true);
+        drawOverlay();
+        return;
+      }
+
+      const [cx, cy] = clientToCanvas(e.clientX, e.clientY);
+      if (mode === 'draw') {
+        box = {
+          minX: Math.min(dragStartCanvas[0], cx),
+          maxX: Math.max(dragStartCanvas[0], cx),
+          minY: Math.min(dragStartCanvas[1], cy),
+          maxY: Math.max(dragStartCanvas[1], cy),
+        };
+      } else if (mode === 'move' && origBox) {
+        const dx = cx - dragStartCanvas[0];
+        const dy = cy - dragStartCanvas[1];
+        box = {
+          minX: origBox.minX + dx,
+          maxX: origBox.maxX + dx,
+          minY: origBox.minY + dy,
+          maxY: origBox.maxY + dy,
+        };
+      } else if (origBox) {
+        let { minX, maxX, minY, maxY } = origBox;
+        if (mode.includes('w')) minX = cx;
+        if (mode.includes('e')) maxX = cx;
+        if (mode.includes('n')) minY = cy;
+        if (mode.includes('s')) maxY = cy;
+        box = {
+          minX: Math.min(minX, maxX),
+          maxX: Math.max(minX, maxX),
+          minY: Math.min(minY, maxY),
+          maxY: Math.max(minY, maxY),
+        };
+      }
+      drawOverlay();
+    };
+
+    const onUp = () => {
+      if (!mode) return;
+      if (mode === 'draw' && box) {
+        const sr = getBoxScreen();
+        if (!sr || sr.w < 8 || sr.h < 8) box = null;
+      }
+      mode = null;
+      origBox = null;
+      overlay.style.cursor = 'crosshair';
+      drawOverlay();
+    };
+
     overlay.addEventListener('pointerdown', onDown);
+    overlay.addEventListener('wheel', onSnapWheel, { passive: false });
+    btnConfirm?.addEventListener('click', confirmSnap);
+    btnCancel?.addEventListener('click', cancelSnap);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('keydown', onKey);
@@ -6180,9 +6430,21 @@ class MillitonApp {
     const fsMeta = document.getElementById('exp-fs-meta');
     if (!fsModal || !fsCanvas) return;
     fsModal.classList.remove('hidden');
-    const maxW = Math.max(320, window.innerWidth - 64);
-    const maxH = Math.max(240, window.innerHeight - 100);
-    const { metaText } = this.drawPreviewToTargetCanvas(fsCanvas, maxW, maxH);
+
+    // Render crisp high-res preview (2x viewport) so zooming in stays sharp
+    const fitW = Math.max(320, window.innerWidth - 64);
+    const fitH = Math.max(240, window.innerHeight - 100);
+    const renderMaxW = Math.min(2400, Math.round(fitW * 2));
+    const renderMaxH = Math.min(2400, Math.round(fitH * 2));
+    const { metaText } = this.drawPreviewToTargetCanvas(fsCanvas, renderMaxW, renderMaxH);
+
+    // Fit CSS display size to viewport at 100% zoom, then scale smoothly on zoom
+    const fitScale = Math.min(fitW / fsCanvas.width, fitH / fsCanvas.height, 1);
+    fsCanvas.style.width = `${Math.round(fsCanvas.width * fitScale)}px`;
+    fsCanvas.style.height = `${Math.round(fsCanvas.height * fitScale)}px`;
+
+    this._expFsView = { zoom: 1, tx: 0, ty: 0 };
+    if (this._applyExpFsTransform) this._applyExpFsTransform();
     if (fsMeta) fsMeta.textContent = metaText;
   }
 
