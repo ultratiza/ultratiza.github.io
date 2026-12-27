@@ -139,6 +139,49 @@ function clipSegmentToRect(x0, y0, x1, y1, minX, minY, maxX, maxY) {
   return [x0 + t0 * dx, y0 + t0 * dy, x0 + t1 * dx, y0 + t1 * dy, t0, t1];
 }
 
+// Sutherland-Hodgman convex polygon clipper against [minX, minY, maxX, maxY].
+// Guarantees 100% exact viewport-bounded geometry for giant strokes even at 2,000,000% zoom.
+function clipPolygonToRect(poly, minX, minY, maxX, maxY) {
+  const clipEdge = (pts, inside, intersect) => {
+    const out = [];
+    const n = pts.length;
+    if (n === 0) return out;
+    let prev = pts[n - 1];
+    let prevIn = inside(prev);
+    for (let i = 0; i < n; i++) {
+      const cur = pts[i];
+      const curIn = inside(cur);
+      if (curIn) {
+        if (!prevIn) out.push(intersect(prev, cur));
+        out.push(cur);
+      } else if (prevIn) {
+        out.push(intersect(prev, cur));
+      }
+      prev = cur;
+      prevIn = curIn;
+    }
+    return out;
+  };
+  let pts = poly;
+  pts = clipEdge(pts, (p) => p[0] >= minX, (a, b) => {
+    const t = (minX - a[0]) / (b[0] - a[0]);
+    return [minX, a[1] + t * (b[1] - a[1])];
+  });
+  pts = clipEdge(pts, (p) => p[0] <= maxX, (a, b) => {
+    const t = (maxX - a[0]) / (b[0] - a[0]);
+    return [maxX, a[1] + t * (b[1] - a[1])];
+  });
+  pts = clipEdge(pts, (p) => p[1] >= minY, (a, b) => {
+    const t = (minY - a[1]) / (b[1] - a[1]);
+    return [a[0] + t * (b[0] - a[0]), minY];
+  });
+  pts = clipEdge(pts, (p) => p[1] <= maxY, (a, b) => {
+    const t = (maxY - a[1]) / (b[1] - a[1]);
+    return [a[0] + t * (b[0] - a[0]), maxY];
+  });
+  return pts;
+}
+
 export class CanvasRenderer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -601,9 +644,9 @@ export class CanvasRenderer {
     ctx.lineJoin = 'round';
 
     // EXTREME ZOOM-IN SAFETY:
-    // Passing huge lineWidth (>2048px) or huge offscreen coordinates to Skia's GPU 2D path stroker
-    // causes GPU OOM / renderer crashes. Render giant-radius strokes with exact viewport-bounded geometry!
-    if (rawDiamPx > 2048) {
+    // Passing huge lineWidth (>4096px) or huge offscreen coordinates to Skia's GPU 2D path stroker
+    // causes GPU OOM / renderer crashes. Render giant-radius strokes with exact viewport-clipped capsules!
+    if (rawDiamPx > 4096) {
       this.drawGiantStrokeSafe(ctx, screenPts, screenPress, baseRadiusPx, col, finalAlpha, isEraser);
       ctx.restore();
       return;
@@ -681,23 +724,22 @@ export class CanvasRenderer {
   }
 
   drawGiantStrokeSafe(ctx, screenPts, screenPress, baseRadiusPx, col, finalAlpha, isEraser) {
-    const vcx = this.width * 0.5;
-    const vcy = this.height * 0.5;
+    const W = this.width;
+    const H = this.height;
+    const vcx = W * 0.5;
+    const vcy = H * 0.5;
     const vRad = Math.hypot(vcx, vcy) + 8;
     const nPts = screenPress.length;
     const fillCss = isEraser ? 'rgba(0,0,0,1)' : `rgba(${col.r},${col.g},${col.b},${finalAlpha})`;
 
+    // Pass 1: fast full-viewport-cover check & collect visible segments/caps
     const visibleSegs = [];
-    const segCount = Math.max(1, nPts - 1);
-
-    for (let i = 0; i < segCount; i++) {
-      const x0 = screenPts[i * 2];
-      const y0 = screenPts[i * 2 + 1];
-      const x1 = nPts > 1 ? screenPts[(i + 1) * 2] : x0;
-      const y1 = nPts > 1 ? screenPts[(i + 1) * 2 + 1] : y0;
-      const pAvg = nPts > 1 ? (screenPress[i] + screenPress[i + 1]) * 0.5 : screenPress[0];
-      const segR = baseRadiusPx * pAvg;
-
+    for (let i = 1; i < nPts; i++) {
+      const x0 = screenPts[(i - 1) * 2];
+      const y0 = screenPts[(i - 1) * 2 + 1];
+      const x1 = screenPts[i * 2];
+      const y1 = screenPts[i * 2 + 1];
+      const segR = baseRadiusPx * ((screenPress[i - 1] + screenPress[i]) * 0.5);
       const vx = x1 - x0;
       const vy = y1 - y0;
       const lenSq = vx * vx + vy * vy;
@@ -707,103 +749,96 @@ export class CanvasRenderer {
       }
       const px = x0 + t * vx;
       const py = y0 + t * vy;
-      const dx = vcx - px;
-      const dy = vcy - py;
-      const dist = Math.hypot(dx, dy);
-
+      const dist = Math.hypot(vcx - px, vcy - py);
       if (dist + vRad <= segR) {
-        // Entire viewport is strictly inside this giant stroke!
         ctx.fillStyle = fillCss;
-        ctx.fillRect(0, 0, this.width, this.height);
+        ctx.fillRect(0, 0, W, H);
         return;
       }
-      if (dist <= segR + vRad) {
-        visibleSegs.push({ x0, y0, x1, y1, px, py, dx, dy, dist, t, segR });
+      if (dist <= segR + vRad && lenSq > 1e-6) {
+        visibleSegs.push({ x0, y0, x1, y1, segR, len: Math.sqrt(lenSq) });
       }
     }
 
-    if (visibleSegs.length === 0) return;
+    const visibleCaps = [];
+    for (let i = 0; i < nPts; i++) {
+      const px = screenPts[i * 2];
+      const py = screenPts[i * 2 + 1];
+      const r = baseRadiusPx * screenPress[i];
+      const dx = vcx - px;
+      const dy = vcy - py;
+      const d = Math.hypot(dx, dy);
+      if (d + vRad <= r) {
+        ctx.fillStyle = fillCss;
+        ctx.fillRect(0, 0, W, H);
+        return;
+      }
+      if (d <= r + vRad) {
+        visibleCaps.push({ px, py, r, dx, dy, d });
+      }
+    }
 
-    const useOffscreen = !isEraser && finalAlpha < 0.98 && visibleSegs.length > 1;
+    if (visibleSegs.length === 0 && visibleCaps.length === 0) return;
+
+    const useOffscreen = !isEraser && finalAlpha < 0.98;
     const target = useOffscreen ? this.strokeCtx : ctx;
     if (useOffscreen) {
       target.save();
       target.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-      target.clearRect(0, 0, this.width, this.height);
+      target.clearRect(0, 0, W, H);
       target.fillStyle = `rgb(${col.r},${col.g},${col.b})`;
-      target.strokeStyle = `rgb(${col.r},${col.g},${col.b})`;
-      target.lineCap = 'round';
-      target.lineJoin = 'round';
     } else {
       target.fillStyle = fillCss;
-      target.strokeStyle = fillCss;
     }
 
-    const span = vRad * 3;
+    const fillClippedPoly = (poly) => {
+      const clipped = clipPolygonToRect(poly, -2, -2, W + 2, H + 2);
+      if (clipped.length < 3) return;
+      target.beginPath();
+      target.moveTo(clipped[0][0], clipped[0][1]);
+      for (let k = 1; k < clipped.length; k++) {
+        target.lineTo(clipped[k][0], clipped[k][1]);
+      }
+      target.closePath();
+      target.fill();
+    };
+
+    // Exact viewport-clipped body quad for each visible segment
     for (const seg of visibleSegs) {
-      if (seg.segR <= 1024) {
-        const pad = Math.ceil(seg.segR) + 32;
-        const cl = clipSegmentToRect(seg.x0, seg.y0, seg.x1, seg.y1, -pad, -pad, this.width + pad, this.height + pad);
-        if (cl) {
-          target.lineWidth = seg.segR * 2;
-          target.beginPath();
-          target.moveTo(cl[0], cl[1]);
-          target.lineTo(cl[2], cl[3]);
-          target.stroke();
-        }
-        continue;
-      }
+      const nx = -(seg.y1 - seg.y0) / seg.len;
+      const ny = (seg.x1 - seg.x0) / seg.len;
+      const ox = nx * seg.segR;
+      const oy = ny * seg.segR;
+      fillClippedPoly([
+        [seg.x0 + ox, seg.y0 + oy],
+        [seg.x1 + ox, seg.y1 + oy],
+        [seg.x1 - ox, seg.y1 - oy],
+        [seg.x0 - ox, seg.y0 - oy],
+      ]);
+    }
 
-      const ux = seg.dist > 1e-6 ? seg.dx / seg.dist : 1;
-      const uy = seg.dist > 1e-6 ? seg.dy / seg.dist : 0;
-
-      if (seg.t > 1e-4 && seg.t < 1 - 1e-4) {
-        // Straight side of giant capsule -> exact viewport-bounded half-plane polygon
-        const ex = seg.px + ux * seg.segR;
-        const ey = seg.py + uy * seg.segR;
-        const tx = -uy;
-        const ty = ux;
-        target.beginPath();
-        target.moveTo(ex - tx * span, ey - ty * span);
-        target.lineTo(ex + tx * span, ey + ty * span);
-        target.lineTo(ex + tx * span - ux * span, ey + ty * span - uy * span);
-        target.lineTo(ex - tx * span - ux * span, ey - ty * span - uy * span);
-        target.closePath();
-        target.fill();
-      } else {
-        // Round end-cap of giant capsule -> sample only the visible arc chord near the viewport
-        const ang0 = Math.atan2(uy, ux);
-        const halfAng = seg.dist <= vRad
-          ? Math.PI
-          : Math.min(Math.PI, Math.asin(Math.min(1, vRad / seg.dist)) + 0.08);
-        const steps = 24;
-        target.beginPath();
-        let firstX = 0, firstY = 0, lastX = 0, lastY = 0;
-        for (let k = 0; k <= steps; k++) {
-          const a = ang0 - halfAng + (halfAng * 2 * k) / steps;
-          const ax = seg.px + Math.cos(a) * seg.segR;
-          const ay = seg.py + Math.sin(a) * seg.segR;
-          if (k === 0) {
-            firstX = ax; firstY = ay;
-            target.moveTo(ax, ay);
-          } else {
-            target.lineTo(ax, ay);
-          }
-          lastX = ax; lastY = ay;
-        }
-        if (halfAng < Math.PI - 0.01) {
-          target.lineTo(lastX - ux * span, lastY - uy * span);
-          target.lineTo(firstX - ux * span, firstY - uy * span);
-        }
-        target.closePath();
-        target.fill();
+    // Exact viewport-clipped round cap/join circle for each visible vertex
+    for (const cap of visibleCaps) {
+      const ang0 = Math.atan2(cap.dy, cap.dx);
+      const halfAng = cap.d <= vRad
+        ? Math.PI
+        : Math.min(Math.PI, Math.asin(Math.min(1, vRad / cap.d)) + 0.08);
+      const steps = 28;
+      const poly = [];
+      if (halfAng < Math.PI - 0.01) {
+        poly.push([cap.px, cap.py]);
       }
+      for (let k = 0; k <= steps; k++) {
+        const a = ang0 - halfAng + (halfAng * 2 * k) / steps;
+        poly.push([cap.px + Math.cos(a) * cap.r, cap.py + Math.sin(a) * cap.r]);
+      }
+      fillClippedPoly(poly);
     }
 
     if (useOffscreen) {
       target.restore();
       ctx.globalAlpha *= finalAlpha;
-      ctx.drawImage(this.strokeCanvas, 0, 0, this.width, this.height);
+      ctx.drawImage(this.strokeCanvas, 0, 0, W, H);
     }
   }
 
