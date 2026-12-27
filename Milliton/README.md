@@ -1,11 +1,14 @@
 # Milliton
 
+**Usar online (sin instalar):** https://ultratiza.github.io/Milliton/
+
 ![Milliton Demo](assets/demo.gif)
 
 Aplicación de lienzo infinito inspirada en **Milton** (`serge-rgb/milton`), compatible con archivos `.mlt` (v1–v10), que agrega herramientas de selección, copiar/pegar, formas predefinidas, creador de formas propias e importación de imágenes como capas separadas.
 
 ## Ejecución
 
+- **Online (navegador / celular / tablet):** [https://ultratiza.github.io/Milliton/](https://ultratiza.github.io/Milliton/)
 - **Ejecutable de escritorio (Windows):** doble click en `Milliton.exe` (no requiere Python).
 - **Lanzador alternativo de escritorio:** doble click en `Milliton.bat`.
 - **Versión de navegador:** doble click en `Milliton-Browser.bat` (o `python milliton.py --browser`).
@@ -24,7 +27,7 @@ En **Opciones** puedes activar o desactivar el guardado de capas de imágenes y 
 | `B` / `E` / `I` | Pincel / Borrador / Cuentagotas |
 | `L` / `R` | Línea / Rectángulo (atajos originales de Milton) |
 | `S` / `K` | Selección rectangular / Selección lazo |
-| `U` | Formas |
+| `U` / `A` / `T` | Formas / Grilla de batalla / Texto |
 | `H` o `Espacio + Arrastrar` | Mover lienzo |
 | `Shift + Mover mouse` | Cambiar tamaño del pincel/borrador en vivo |
 | `[` / `]` | Disminuir / aumentar tamaño del pincel |
