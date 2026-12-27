@@ -536,9 +536,21 @@
               <button class="flat-btn sm" data-png-preset="a4h" data-i18n="png_a4_h">A4 Horizontal</button>
             </div>
             <div class="inline-row" style="margin-top:4px;">
-              <label class="chk"><span data-i18n="png_width">Ancho</span> <input id="png-width" type="number" min="64" max="16384" value="1920" class="num-input" /></label>
-              <label class="chk"><span data-i18n="png_height">Alto</span> <input id="png-height" type="number" min="64" max="16384" value="1080" class="num-input" /></label>
+              <label class="chk"><span data-i18n="png_width">Ancho</span> <input id="png-width" type="number" min="64" max="12000" value="1920" class="num-input" /></label>
+              <label class="chk"><span data-i18n="png_height">Alto</span> <input id="png-height" type="number" min="64" max="12000" value="1080" class="num-input" /></label>
             </div>
+            <div class="inline-row" style="margin-top:6px;gap:4px;">
+              <span data-i18n="png_quality">Calidad</span>
+              <div style="display:flex;align-items:center;gap:3px;">
+                <button type="button" class="flat-btn xs" data-png-mult="1">1x</button>
+                <button type="button" class="flat-btn xs" data-png-mult="2">2x</button>
+                <button type="button" class="flat-btn xs" data-png-mult="3">3x</button>
+                <button type="button" class="flat-btn xs" data-png-mult="4">4x</button>
+                <input id="png-quality-mult" type="number" min="0.25" max="8" step="0.25" value="1" class="num-input xs" style="width:48px;" title="Resolution multiplier (max 64 MP / 12000 px)" />
+                <span style="font-size:11px;color:var(--text-dim);">x</span>
+              </div>
+            </div>
+            <div id="png-final-res" class="hint-text" style="margin-top:2px;"></div>
             <div class="inline-row" style="margin-top:6px;justify-content:flex-start;gap:6px;">
               <button id="btn-exp-snap-region" type="button" class="flat-btn sm" data-i18n="png_snap_btn">Snap (Seleccionar región)</button>
               <button id="btn-exp-clear-region" type="button" class="flat-btn sm hidden" data-i18n="png_snap_reset">Vista completa</button>
@@ -767,6 +779,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=20261227j"></script>
+  <script type="module" src="js/app.js?v=20261227k"></script>
 </body>
 </html>

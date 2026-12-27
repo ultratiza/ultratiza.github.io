@@ -27,7 +27,7 @@ import {
 } from './shapes.js?v=20261226j';
 import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js?v=20261227c';
-import { t, getShapeLabel } from './i18n.js?v=20261227g';
+import { t, getShapeLabel } from './i18n.js?v=20261227k';
 import { ToolbarManager } from './toolbar.js?v=20261227h';
 import {
   generateBattleGridPaths,
@@ -857,6 +857,7 @@ class MillitonApp {
     const pngModal = document.getElementById('export-png-modal');
     const pngW = document.getElementById('png-width');
     const pngH = document.getElementById('png-height');
+    const pngMult = document.getElementById('png-quality-mult');
     const expGridType = document.getElementById('exp-grid-type');
     const expGridOpts = document.getElementById('exp-grid-opts');
     const expGridSize = document.getElementById('exp-grid-size');
@@ -880,6 +881,10 @@ class MillitonApp {
         const p = b.dataset.pngPreset;
         b.classList.toggle('active', p === this.exportFormatMode);
       });
+      const curM = parseFloat(pngMult?.value) || 1;
+      pngModal.querySelectorAll('[data-png-mult]').forEach((b) => {
+        b.classList.toggle('active', Math.abs(parseFloat(b.dataset.pngMult) - curM) < 0.01);
+      });
       const clearBtn = document.getElementById('btn-exp-clear-region');
       if (clearBtn) clearBtn.classList.toggle('hidden', !this.exportRegion);
     };
@@ -895,10 +900,12 @@ class MillitonApp {
           this.exportFormatMode = 'free';
           pngW.value = Math.max(64, Math.round(baseW));
           pngH.value = Math.max(64, Math.round(baseH));
+          if (pngMult) pngMult.value = '1';
         } else if (p === '2x') {
           this.exportFormatMode = 'free';
-          pngW.value = Math.min(16384, Math.max(64, Math.round(baseW * 2)));
-          pngH.value = Math.min(16384, Math.max(64, Math.round(baseH * 2)));
+          pngW.value = Math.max(64, Math.round(baseW));
+          pngH.value = Math.max(64, Math.round(baseH));
+          if (pngMult) pngMult.value = '2';
         } else if (p === 'a4v') {
           this.exportFormatMode = 'a4v';
           pngW.value = 2480;
@@ -912,6 +919,21 @@ class MillitonApp {
         this.updateA4ExportPreview();
       });
     });
+
+    pngModal.querySelectorAll('[data-png-mult]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (pngMult) pngMult.value = btn.dataset.pngMult;
+        syncPresetBtns();
+        this.updateA4ExportPreview();
+      });
+    });
+
+    if (pngMult) {
+      pngMult.addEventListener('input', () => {
+        syncPresetBtns();
+        this.updateA4ExportPreview();
+      });
+    }
 
     [pngW, pngH].forEach((el) => {
       el.addEventListener('input', () => {
@@ -6055,8 +6077,30 @@ class MillitonApp {
   }
 
   readExportPngOptions() {
-    const width = Math.max(64, Math.min(16384, parseInt(document.getElementById('png-width').value, 10) || 2480));
-    const height = Math.max(64, Math.min(16384, parseInt(document.getElementById('png-height').value, 10) || 3508));
+    const MAX_SIDE = 12000;
+    const MAX_PIXELS = 64_000_000; // 64 MP safe browser canvas ceiling (~8K)
+    const baseW = Math.max(64, Math.min(MAX_SIDE, parseInt(document.getElementById('png-width').value, 10) || 1920));
+    const baseH = Math.max(64, Math.min(MAX_SIDE, parseInt(document.getElementById('png-height').value, 10) || 1080));
+    const rawMult = parseFloat(document.getElementById('png-quality-mult')?.value) || 1;
+    const mult = Math.max(0.25, Math.min(8, rawMult));
+
+    let width = Math.round(baseW * mult);
+    let height = Math.round(baseH * mult);
+    let clamped = false;
+
+    if (width > MAX_SIDE || height > MAX_SIDE) {
+      const s = MAX_SIDE / Math.max(width, height);
+      width = Math.max(64, Math.round(width * s));
+      height = Math.max(64, Math.round(height * s));
+      clamped = true;
+    }
+    if (width * height > MAX_PIXELS) {
+      const s = Math.sqrt(MAX_PIXELS / (width * height));
+      width = Math.max(64, Math.round(width * s));
+      height = Math.max(64, Math.round(height * s));
+      clamped = true;
+    }
+
     const gridType = document.getElementById('exp-grid-type').value;
     const gridVal = Math.max(0.3, parseFloat(document.getElementById('exp-grid-size').value) || 2.54);
     const gridUnit = document.getElementById('exp-grid-unit').value;
@@ -6069,11 +6113,21 @@ class MillitonApp {
     const landscape = width >= height;
     const pageWcm = landscape ? 29.7 : 21.0;
     const pageHcm = landscape ? 21.0 : 29.7;
-    const cellPx = gridUnit === 'cm' ? (gridVal / pageWcm) * width : gridVal;
+    const cellPx = gridUnit === 'cm' ? (gridVal / pageWcm) * width : gridVal * (width / baseW);
+
+    const finalResEl = document.getElementById('png-final-res');
+    if (finalResEl) {
+      const mp = ((width * height) / 1_000_000).toFixed(1);
+      finalResEl.textContent = clamped
+        ? `Output: ${width}×${height} px (${mp} MP — capped at safe 64 MP / 12000 px max)`
+        : `Output: ${width}×${height} px (${mp} MP · ${mult}x)`;
+      finalResEl.style.color = clamped ? '#d99a4e' : '';
+    }
 
     return {
-      width, height, gridType, gridVal, gridUnit, cellPx,
-      gridColor, gridLineWidth, gridOpacity, inkSaver, transparentBg,
+      width, height, baseW, baseH, mult, clamped,
+      gridType, gridVal, gridUnit, cellPx,
+      gridColor, gridLineWidth: gridLineWidth * (width / baseW), gridOpacity, inkSaver, transparentBg,
       pageWcm, pageHcm,
     };
   }
