@@ -1056,7 +1056,7 @@ class MillitonApp {
       fontPx: 36,
       bold: false,
       italic: false,
-      newLayer: textNewLayerChk ? textNewLayerChk.checked : true,
+      newLayer: textNewLayerChk ? textNewLayerChk.checked : false,
       spacing: 0,
       curve: 0,
       stroke: false,
