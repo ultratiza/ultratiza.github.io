@@ -27,7 +27,7 @@ import {
 } from './shapes.js?v=20261226j';
 import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js?v=20261227c';
-import { t, getShapeLabel } from './i18n.js?v=20261227m';
+import { t, getShapeLabel } from './i18n.js?v=20261227n';
 import { ToolbarManager } from './toolbar.js?v=20261227m';
 import {
   generateBattleGridPaths,
@@ -875,6 +875,19 @@ class MillitonApp {
 
     this.exportFormatMode = 'free'; // 'free' | 'a4v' | 'a4h'
     this.exportRegion = null; // { cx, cy, canvasW, canvasH, screenW, screenH }
+    this.exportUnlockLimit = false;
+
+    const btnUnlockLimit = document.getElementById('btn-png-unlock-limit');
+    if (btnUnlockLimit) {
+      btnUnlockLimit.addEventListener('click', () => {
+        this.exportUnlockLimit = !this.exportUnlockLimit;
+        btnUnlockLimit.textContent = this.exportUnlockLimit
+          ? t(this.settings.lang, 'png_lock_limit_btn')
+          : t(this.settings.lang, 'png_unlock_limit_btn');
+        btnUnlockLimit.classList.toggle('active', this.exportUnlockLimit);
+        this.updateA4ExportPreview();
+      });
+    }
 
     const syncPresetBtns = () => {
       pngModal.querySelectorAll('[data-png-preset]').forEach((b) => {
@@ -6071,25 +6084,36 @@ class MillitonApp {
   }
 
   readExportPngOptions() {
-    const MAX_SIDE = 12000;
-    const MAX_PIXELS = 64_000_000; // 64 MP safe browser canvas ceiling (~8K)
-    const baseW = Math.max(64, Math.min(MAX_SIDE, parseInt(document.getElementById('png-width').value, 10) || 1920));
-    const baseH = Math.max(64, Math.min(MAX_SIDE, parseInt(document.getElementById('png-height').value, 10) || 1080));
+    const SAFE_SIDE = 12000;
+    const SAFE_PIXELS = 64_000_000; // 64 MP safe browser canvas ceiling
+    const HARD_SIDE = 32767;
+    const unlocked = !!this.exportUnlockLimit;
+
+    const baseW = Math.max(64, Math.min(HARD_SIDE, parseInt(document.getElementById('png-width').value, 10) || 1920));
+    const baseH = Math.max(64, Math.min(HARD_SIDE, parseInt(document.getElementById('png-height').value, 10) || 1080));
     const rawMult = parseFloat(document.getElementById('png-quality-mult')?.value) || 1;
-    const mult = Math.max(0.25, Math.min(8, rawMult));
+    const mult = Math.max(0.25, Math.min(unlocked ? 32 : 16, rawMult));
 
     let width = Math.round(baseW * mult);
     let height = Math.round(baseH * mult);
+    const exceedsSafe = width > SAFE_SIDE || height > SAFE_SIDE || width * height > SAFE_PIXELS;
     let clamped = false;
 
-    if (width > MAX_SIDE || height > MAX_SIDE) {
-      const s = MAX_SIDE / Math.max(width, height);
-      width = Math.max(64, Math.round(width * s));
-      height = Math.max(64, Math.round(height * s));
-      clamped = true;
-    }
-    if (width * height > MAX_PIXELS) {
-      const s = Math.sqrt(MAX_PIXELS / (width * height));
+    if (!unlocked) {
+      if (width > SAFE_SIDE || height > SAFE_SIDE) {
+        const s = SAFE_SIDE / Math.max(width, height);
+        width = Math.max(64, Math.round(width * s));
+        height = Math.max(64, Math.round(height * s));
+        clamped = true;
+      }
+      if (width * height > SAFE_PIXELS) {
+        const s = Math.sqrt(SAFE_PIXELS / (width * height));
+        width = Math.max(64, Math.round(width * s));
+        height = Math.max(64, Math.round(height * s));
+        clamped = true;
+      }
+    } else if (width > HARD_SIDE || height > HARD_SIDE) {
+      const s = HARD_SIDE / Math.max(width, height);
       width = Math.max(64, Math.round(width * s));
       height = Math.max(64, Math.round(height * s));
       clamped = true;
@@ -6109,13 +6133,24 @@ class MillitonApp {
     const pageHcm = landscape ? 21.0 : 29.7;
     const cellPx = gridUnit === 'cm' ? (gridVal / pageWcm) * width : gridVal * (width / baseW);
 
+    const warnBox = document.getElementById('png-limit-warn');
+    if (warnBox) {
+      warnBox.classList.toggle('hidden', !exceedsSafe && !unlocked);
+    }
+
     const finalResEl = document.getElementById('png-final-res');
     if (finalResEl) {
       const mp = ((width * height) / 1_000_000).toFixed(1);
-      finalResEl.textContent = clamped
-        ? `Output: ${width}×${height} px (${mp} MP — capped at safe 64 MP / 12000 px max)`
-        : `Output: ${width}×${height} px (${mp} MP · ${mult}x)`;
-      finalResEl.style.color = clamped ? '#d99a4e' : '';
+      if (unlocked && exceedsSafe) {
+        finalResEl.textContent = `Output: ${width}×${height} px (${mp} MP · ${mult}x — UNLOCKED)`;
+        finalResEl.style.color = '#ef4444';
+      } else if (clamped) {
+        finalResEl.textContent = `Output: ${width}×${height} px (${mp} MP — capped at safe 64 MP / 12000 px max)`;
+        finalResEl.style.color = '#d99a4e';
+      } else {
+        finalResEl.textContent = `Output: ${width}×${height} px (${mp} MP · ${mult}x)`;
+        finalResEl.style.color = '';
+      }
     }
 
     return {
