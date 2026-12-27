@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Milliton</title>
-  <link rel="stylesheet" href="styles.css?v=20261227p" />
+  <link rel="stylesheet" href="styles.css?v=20261227s" />
 </head>
 <body>
   <div id="app">
@@ -112,7 +112,7 @@
     <div id="tool-flyout" class="tool-flyout hidden"></div>
 
     <!-- FLOATING PANEL: BRUSH & COLOR (CLOSED BY DEFAULT ON FIRST OPEN) -->
-    <section id="panel-brush" class="float-panel hidden" data-panel="panel-brush" style="right: 12px; top: 40px; width: 230px; height: 280px;">
+    <section id="panel-brush" class="float-panel hidden" data-panel="panel-brush" style="right: 12px; top: 40px; width: 244px; height: auto;">
       <div class="fp-header" data-drag-handle>
         <span class="fp-title" data-i18n="panel_brush">Pincel y Color</span>
         <div class="fp-controls">
@@ -132,6 +132,15 @@
             <div id="recent-swatches" class="swatches recent-swatches"></div>
           </div>
         </div>
+        <!-- FAST ONE-TOUCH INLINE HSV COLOR PICKER (GREAT ON MOBILE & DESKTOP) -->
+        <div class="hsv-picker-wrap">
+          <div id="hsv-sv-box" class="hsv-sv-box">
+            <div id="hsv-sv-thumb" class="hsv-sv-thumb"></div>
+          </div>
+          <div id="hsv-hue-bar" class="hsv-hue-bar">
+            <div id="hsv-hue-thumb" class="hsv-hue-thumb"></div>
+          </div>
+        </div>
         <div class="palette-wrap">
           <div class="palette-header">
             <span class="mini-label" data-i18n="lbl_palette">Paleta</span>
@@ -141,6 +150,13 @@
             </div>
           </div>
           <div id="palette-swatches" class="swatches palette-swatches"></div>
+        </div>
+        <div class="brush-presets-wrap">
+          <div class="palette-header">
+            <span class="mini-label" data-i18n="lbl_brushes">Pinceles</span>
+            <button id="btn-open-brush-editor" class="fp-btn-text" data-i18n="btn_new_brush" title="Crear o importar pincel (SVG/PNG)">+ Pincel</button>
+          </div>
+          <div id="brush-presets-grid" class="brush-presets-grid"></div>
         </div>
         <div class="slider-row">
           <div class="slider-label"><span data-i18n="lbl_size">Tamaño</span><span id="val-size">8 px</span></div>
@@ -369,6 +385,46 @@
           <button id="text-tool-new-btn" type="button" class="flat-btn sm" data-i18n="text_new_btn">New text</button>
           <button id="text-tool-ok" type="button" class="flat-btn primary sm" data-i18n="text_done_btn">Done</button>
         </div>
+      </div>
+      <div class="fp-resize" data-resize-handle></div>
+    </section>
+
+    <!-- FLOATING PANEL: GRADIENT TOOL (ILLUSTRATOR-STYLE) -->
+    <section id="panel-gradient" class="float-panel hidden" data-panel="panel-gradient" style="left: 72px; top: 38px; width: 256px; height: auto;">
+      <div class="fp-header" data-drag-handle>
+        <span class="fp-title" data-i18n="panel_gradient">Degradado</span>
+        <div class="fp-controls">
+          <button class="fp-btn" data-collapse title="Contraer">
+            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 5h6" stroke="currentColor" stroke-width="1.3"/></svg>
+          </button>
+          <button class="fp-btn" data-close title="Cerrar">
+            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.3"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="fp-body grad-panel-body">
+        <div class="tabs-row" id="grad-type-tabs">
+          <button class="tab-btn active" data-grad-type="linear" data-i18n="grad_linear">Lineal</button>
+          <button class="tab-btn" data-grad-type="radial" data-i18n="grad_radial">Radial</button>
+          <button id="btn-grad-reverse" class="flat-btn xs" style="margin-left:auto;" data-i18n="grad_reverse" title="Invertir colores">Invertir</button>
+        </div>
+        <div class="grad-bar-wrap">
+          <div id="grad-stops-bar" class="grad-stops-bar" data-i18n-title="grad_bar_tip" title="Click en la barra para agregar una parada de color"></div>
+          <div id="grad-stops-track" class="grad-stops-track"></div>
+        </div>
+        <div class="text-row">
+          <input id="grad-stop-color" type="color" value="#1e293b" class="text-color-pick" title="Stop color" />
+          <label class="text-fx-mini">
+            <span data-i18n="text_opacity_short">Op</span>
+            <input id="grad-stop-opacity" type="number" min="0" max="100" value="100" class="num-input xs" />%
+          </label>
+          <label class="text-fx-mini">
+            <span>Pos</span>
+            <input id="grad-stop-pos" type="number" min="0" max="100" value="0" class="num-input xs" />%
+          </label>
+          <button id="btn-grad-del-stop" type="button" class="flat-btn xs danger" style="margin-left:auto;" title="Remove stop">&times;</button>
+        </div>
+        <div class="hint-text" data-i18n="grad_drag_hint">Arrastrá en el lienzo para aplicar el degradado (Ctrl = 15°)</div>
       </div>
       <div class="fp-resize" data-resize-handle></div>
     </section>
@@ -730,6 +786,52 @@
     </div>
   </div>
 
+  <!-- MODAL: CUSTOM BRUSH EDITOR (DRAW TIP OR IMPORT SVG/PNG) -->
+  <div id="brush-editor-modal" class="modal hidden">
+    <div class="modal-card lg">
+      <div class="modal-header">
+        <span data-i18n="be_title">Creador de pinceles</span>
+        <button id="btn-close-brush-editor" class="fp-btn" title="Cerrar">
+          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.3"/></svg>
+        </button>
+      </div>
+      <div class="modal-body se-layout">
+        <div class="se-left">
+          <div class="se-toolbar">
+            <button class="flat-btn active" data-be-mode="draw" data-i18n="tool_brush">Pincel</button>
+            <button class="flat-btn" data-be-mode="erase" data-i18n="tool_eraser">Borrador</button>
+            <input id="be-tip-size" type="range" min="2" max="48" value="14" style="width:68px;" title="Tip draw size" />
+            <button id="be-btn-import-svg" class="flat-btn primary sm" data-i18n="be_import_svg">Importar SVG/PNG</button>
+            <input id="be-import-svg-file" type="file" accept=".svg,image/svg+xml,image/png,image/*" class="hidden" />
+            <button id="be-btn-clear" class="flat-btn danger sm" data-i18n="se_clear">Limpiar</button>
+          </div>
+          <canvas id="be-tip-canvas" class="be-tip-canvas" width="256" height="256"></canvas>
+          <div class="be-test-wrap">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
+              <span class="mini-label" data-i18n="be_test_pad">Prueba en vivo</span>
+              <button id="be-btn-clear-test" class="flat-btn xs" data-i18n="se_clear">Limpiar</button>
+            </div>
+            <canvas id="be-test-canvas" class="be-test-canvas" width="256" height="68"></canvas>
+          </div>
+        </div>
+        <div class="se-right">
+          <div class="se-form">
+            <label data-i18n="se_name">Nombre</label>
+            <input id="be-name" type="text" data-i18n-placeholder="be_name_ph" placeholder="Nombre del pincel" />
+            <label class="text-slider-row"><span class="text-lbl" data-i18n="text_spacing">Espaciado</span><input id="be-spacing" type="range" min="0.08" max="1.5" step="0.02" value="0.22" /></label>
+            <label class="text-slider-row"><span class="text-lbl" data-i18n="be_scatter">Dispersión</span><input id="be-scatter" type="range" min="0" max="2" step="0.05" value="0" /></label>
+            <label class="chk"><input id="be-follow" type="checkbox" /> <span data-i18n="be_follow">Rotar según dirección del trazo</span></label>
+            <button id="be-btn-save" class="flat-btn primary" data-i18n="be_save_btn">Guardar pincel</button>
+          </div>
+          <div class="se-saved-header">
+            <span data-i18n="se_saved_list">Guardadas</span>
+          </div>
+          <div id="be-saved-list" class="se-saved-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: CUSTOM SHAPE CREATOR -->
   <div id="shape-editor-modal" class="modal hidden">
     <div class="modal-card lg">
@@ -788,6 +890,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=20261227r"></script>
+  <script type="module" src="js/app.js?v=20261227s"></script>
 </body>
 </html>

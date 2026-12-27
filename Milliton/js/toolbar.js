@@ -76,7 +76,15 @@ export const TOOL_DEFS = {
     id: 'bucket',
     key: 'F',
     titleKey: 'tool_bucket',
+    group: 'fill',
     svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2c.8.8 2 .8 2.8 0L19 11Z"/><path d="m5 2 5 5"/><path d="M2 13h15"/><path d="M22 20a2 2 0 1 1-4 0c0-1.6 1.7-2.4 2-4 .3 1.6 2 2.4 2 4Z"/></svg>',
+  },
+  gradient: {
+    id: 'gradient',
+    key: 'J',
+    titleKey: 'tool_gradient',
+    group: 'fill',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><defs><linearGradient id="tg-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="currentColor" stop-opacity="0.9"/><stop offset="100%" stop-color="currentColor" stop-opacity="0.08"/></linearGradient></defs><rect x="3" y="3" width="18" height="18" rx="1.5" fill="url(#tg-grad)"/></svg>',
   },
   text: {
     id: 'text',
@@ -106,7 +114,7 @@ const DEFAULT_SLOTS = [
   ['shape', 'battlegrid'],
   ['ruler', 'symmetry'],
   ['text'],
-  ['bucket'],
+  ['bucket', 'gradient'],
   ['eyedropper'],
   ['pan'],
 ];
@@ -154,9 +162,15 @@ export class ToolbarManager {
         }
         const hidden = saved.hidden.filter((id) => TOOL_DEFS[id] && !seen.has(id));
         for (const id of hidden) seen.add(id);
-        // Append any newly added tools not yet in saved config
+        // Append any newly added tools not yet in saved config (group gradient with bucket if bucket exists!)
         for (const id of Object.keys(TOOL_DEFS)) {
-          if (!seen.has(id)) slots.push([id]);
+          if (!seen.has(id)) {
+            if (id === 'gradient') {
+              const bSlot = slots.find((s) => s.includes('bucket'));
+              if (bSlot) { bSlot.push('gradient'); continue; }
+            }
+            slots.push([id]);
+          }
         }
         return { slots, hidden };
       }

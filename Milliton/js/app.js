@@ -6,14 +6,14 @@ import {
   MILTON_DEFAULT_SCALE,
   StrokeFlag,
   LayerFlags,
-} from './mlt-format.js?v=20261227c';
+} from './mlt-format.js?v=20261227s';
 import {
   CanvasRenderer,
   canvasToScreen,
   screenToCanvas,
   getStrokeBounds,
   getImageLayerBounds,
-} from './renderer.js?v=20261227i';
+} from './renderer.js?v=20261227s';
 import {
   getAllShapes,
   findShapeById,
@@ -27,8 +27,10 @@ import {
 } from './shapes.js?v=20261226j';
 import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js?v=20261227c';
-import { t, getShapeLabel } from './i18n.js?v=20261227q';
-import { ToolbarManager } from './toolbar.js?v=20261227m';
+import { t, getShapeLabel } from './i18n.js?v=20261227s';
+import { ToolbarManager } from './toolbar.js?v=20261227s';
+import { getAllBrushes, renderBrushPreviewIcon } from './brushes.js?v=20261227s';
+import { BrushEditorModal } from './brush-editor.js?v=20261227s';
 import {
   generateBattleGridPaths,
   drawExportBattleGrid,
@@ -380,8 +382,18 @@ class MillitonApp {
       quickSlidersHidden: false,
       color: '#1e293b',
       brushSize: 8,
+      brushPreset: 'round',
       eraserSize: 28,
       opacity: 1.0,
+      gradientPreview: null,
+      gradientConfig: {
+        type: 'linear',
+        stops: [
+          { pos: 0, color: '#1e293b', opacity: 100 },
+          { pos: 1, color: '#3b82f6', opacity: 0 },
+        ],
+        activeStopIdx: 0,
+      },
       usePressure: true,
       useSmoothing: true,
       palette: this.loadPalette(),
@@ -445,6 +457,11 @@ class MillitonApp {
     this.shapeEditor = new ShapeEditorModal(() => {
       this.renderShapesGrid();
       this.setStatus('Formas actualizadas.');
+    });
+    this.brushEditor = new BrushEditorModal((newId) => {
+      if (newId) this.state.brushPreset = newId;
+      this.renderBrushPresetsGrid();
+      this.setStatus('Pinceles actualizados.');
     });
 
     this.initNewDocument(false);
@@ -775,6 +792,7 @@ class MillitonApp {
       id: s.id,
       flags: s.flags,
       layerId: s.layerId,
+      brushPreset: s.brushPreset,
       brush: { ...s.brush, color: [...s.brush.color] },
       points: s.points.map((p) => [p[0], p[1]]),
       pressures: s.pressures ? [...s.pressures] : undefined,
@@ -2313,10 +2331,112 @@ class MillitonApp {
     document.getElementById('sel-to-shape').addEventListener('click', () => this.saveSelectionAsCustomShape());
     document.getElementById('sel-delete').addEventListener('click', () => this.deleteSelection());
 
-    // Brush & color controls
+    // Brush & color controls + fast inline touch HSV picker + Brush presets + Illustrator Gradient panel
     const colorInput = document.getElementById('color-input');
+    this._hsv = { h: 215, s: 0.49, v: 0.23 };
+
+    const rgbToHsv = (r, g, b) => {
+      const max = Math.max(r, g, b), min = Math.min(r, g, b);
+      const d = max - min;
+      let h = 0;
+      if (d > 0) {
+        if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+        else if (max === g) h = ((b - r) / d + 2) * 60;
+        else h = ((r - g) / d + 4) * 60;
+      }
+      return { h, s: max === 0 ? 0 : d / max, v: max };
+    };
+    const hsvToHex = (h, s, v) => {
+      const c = v * s;
+      const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+      const m = v - c;
+      let r = 0, g = 0, b = 0;
+      if (h < 60) [r, g, b] = [c, x, 0];
+      else if (h < 120) [r, g, b] = [x, c, 0];
+      else if (h < 180) [r, g, b] = [0, c, x];
+      else if (h < 240) [r, g, b] = [0, x, c];
+      else if (h < 300) [r, g, b] = [x, 0, c];
+      else [r, g, b] = [c, 0, x];
+      return rgb01ToHex([r + m, g + m, b + m]);
+    };
+
+    const svBox = document.getElementById('hsv-sv-box');
+    const svThumb = document.getElementById('hsv-sv-thumb');
+    const hueBar = document.getElementById('hsv-hue-bar');
+    const hueThumb = document.getElementById('hsv-hue-thumb');
+
+    const syncHsvUI = () => {
+      if (!svBox || !hueBar) return;
+      svBox.style.backgroundColor = `hsl(${Math.round(this._hsv.h)}, 100%, 50%)`;
+      if (svThumb) {
+        svThumb.style.left = `${(this._hsv.s * 100).toFixed(1)}%`;
+        svThumb.style.top = `${((1 - this._hsv.v) * 100).toFixed(1)}%`;
+      }
+      if (hueThumb) {
+        hueThumb.style.left = `${((this._hsv.h / 360) * 100).toFixed(1)}%`;
+      }
+    };
+    this.syncHsvFromHex = (hex) => {
+      const [r, g, b] = hexToRgb01(hex || '#1e293b');
+      this._hsv = rgbToHsv(r, g, b);
+      syncHsvUI();
+    };
+    this.syncHsvFromHex(this.state.color);
+
+    const applyHsvColor = () => {
+      const hex = hsvToHex(this._hsv.h, this._hsv.s, this._hsv.v);
+      this.state.color = hex;
+      colorInput.value = hex;
+      this.syncQuickSliders();
+      syncHsvUI();
+    };
+
+    if (svBox) {
+      let draggingSv = false;
+      const updateSv = (e) => {
+        const r = svBox.getBoundingClientRect();
+        this._hsv.s = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
+        this._hsv.v = Math.max(0, Math.min(1, 1 - (e.clientY - r.top) / Math.max(1, r.height)));
+        applyHsvColor();
+      };
+      svBox.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        draggingSv = true;
+        svBox.setPointerCapture(e.pointerId);
+        updateSv(e);
+      });
+      svBox.addEventListener('pointermove', (e) => { if (draggingSv) updateSv(e); });
+      const endSv = () => { if (draggingSv) { draggingSv = false; this.pushRecentColor(this.state.color); } };
+      svBox.addEventListener('pointerup', endSv);
+      svBox.addEventListener('pointercancel', endSv);
+    }
+
+    if (hueBar) {
+      let draggingHue = false;
+      const updateHue = (e) => {
+        const r = hueBar.getBoundingClientRect();
+        this._hsv.h = Math.max(0, Math.min(359.9, ((e.clientX - r.left) / Math.max(1, r.width)) * 360));
+        applyHsvColor();
+      };
+      hueBar.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        draggingHue = true;
+        hueBar.setPointerCapture(e.pointerId);
+        updateHue(e);
+      });
+      hueBar.addEventListener('pointermove', (e) => { if (draggingHue) updateHue(e); });
+      const endHue = () => { if (draggingHue) { draggingHue = false; this.pushRecentColor(this.state.color); } };
+      hueBar.addEventListener('pointerup', endHue);
+      hueBar.addEventListener('pointercancel', endHue);
+    }
+
+    document.getElementById('btn-open-brush-editor')?.addEventListener('click', () => this.brushEditor?.open());
+    this.renderBrushPresetsGrid();
+    this.bindGradientPanel();
+
     colorInput.addEventListener('input', () => {
       this.state.color = colorInput.value;
+      this.syncHsvFromHex(this.state.color);
       this.syncQuickSliders();
     });
 
@@ -2462,34 +2582,48 @@ class MillitonApp {
     this.state.tool = tool;
     this.toolbar?.onToolActivated(tool);
 
-    // Contextual auto-open/close of Shapes, BattleGrid & Text panels
+    // Contextual auto-open/close of Shapes, BattleGrid, Text & Gradient panels
     const isMobile = this.isMobileViewport ? this.isMobileViewport() : window.matchMedia('(max-width: 900px)').matches;
     if (isMobile) {
       if (tool === 'text') {
         this.openMobilePanel?.('panel-text');
-      } else if (this._editingTextLayerId == null) {
-        document.getElementById('panel-text')?.classList.remove('mob-open');
+      } else if (tool === 'gradient') {
+        this.openMobilePanel?.('panel-gradient');
+      } else {
+        if (this._editingTextLayerId == null) document.getElementById('panel-text')?.classList.remove('mob-open');
+        document.getElementById('panel-gradient')?.classList.remove('mob-open');
       }
     } else {
       const shapesPanel = document.getElementById('panel-shapes');
       const bgPanel = document.getElementById('panel-battlegrid');
       const txtPanel = document.getElementById('panel-text');
+      const gradPanel = document.getElementById('panel-gradient');
       if (tool === 'shape') {
         shapesPanel?.classList.remove('hidden', 'collapsed');
         if (shapesPanel) this.panelManager.bringToFront(shapesPanel);
         bgPanel?.classList.add('hidden');
+        gradPanel?.classList.add('hidden');
       } else if (tool === 'battlegrid') {
         bgPanel?.classList.remove('hidden', 'collapsed');
         if (bgPanel) this.panelManager.bringToFront(bgPanel);
         shapesPanel?.classList.add('hidden');
+        gradPanel?.classList.add('hidden');
       } else if (tool === 'text') {
         txtPanel?.classList.remove('hidden', 'collapsed');
         if (txtPanel) this.panelManager.bringToFront(txtPanel);
         shapesPanel?.classList.add('hidden');
         bgPanel?.classList.add('hidden');
+        gradPanel?.classList.add('hidden');
+      } else if (tool === 'gradient') {
+        gradPanel?.classList.remove('hidden', 'collapsed');
+        if (gradPanel) this.panelManager.bringToFront(gradPanel);
+        shapesPanel?.classList.add('hidden');
+        bgPanel?.classList.add('hidden');
+        if (this._editingTextLayerId == null) txtPanel?.classList.add('hidden');
       } else {
         shapesPanel?.classList.add('hidden');
         bgPanel?.classList.add('hidden');
+        gradPanel?.classList.add('hidden');
         if (this._editingTextLayerId == null) {
           txtPanel?.classList.add('hidden');
         }
@@ -2774,6 +2908,201 @@ class MillitonApp {
         paletteEl.appendChild(btn);
       });
     }
+  }
+
+  renderBrushPresetsGrid() {
+    const grid = document.getElementById('brush-presets-grid');
+    if (!grid) return;
+    const lang = this.settings.lang || 'en';
+    const all = getAllBrushes();
+    grid.innerHTML = '';
+    for (const b of all) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `brush-preset-btn${this.state.brushPreset === b.id ? ' active' : ''}`;
+      const label = b.nameKey ? t(lang, b.nameKey) : b.name;
+      btn.title = label;
+      btn.innerHTML = `${renderBrushPreviewIcon(b)}<span>${label}</span>`;
+      btn.addEventListener('click', () => {
+        this.state.brushPreset = b.id;
+        this.renderBrushPresetsGrid();
+        if (this.state.tool !== 'brush' && this.state.tool !== 'ruler' && this.state.tool !== 'symmetry') {
+          this.setTool('brush');
+        }
+      });
+      grid.appendChild(btn);
+    }
+  }
+
+  bindGradientPanel() {
+    const cfg = this.state.gradientConfig;
+    const bar = document.getElementById('grad-stops-bar');
+    const track = document.getElementById('grad-stops-track');
+    const colInp = document.getElementById('grad-stop-color');
+    const opInp = document.getElementById('grad-stop-opacity');
+    const posInp = document.getElementById('grad-stop-pos');
+    const delBtn = document.getElementById('btn-grad-del-stop');
+
+    const stopToRgba = (st) => {
+      const [r, g, b] = hexToRgb01(st.color || '#000000');
+      const a = Math.max(0, Math.min(1, (st.opacity ?? 100) / 100));
+      return `rgba(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)},${a.toFixed(3)})`;
+    };
+    this._gradStopToRgba = stopToRgba;
+
+    const renderGradUI = () => {
+      if (!bar || !track) return;
+      const sorted = [...cfg.stops].sort((a, b) => a.pos - b.pos);
+      const cssStops = sorted.map((s) => `${stopToRgba(s)} ${Math.round(s.pos * 100)}%`).join(', ');
+      bar.style.background = `linear-gradient(to right, ${cssStops}), repeating-conic-gradient(#333 0% 25%, #242428 0% 50%) 50% / 10px 10px`;
+
+      track.innerHTML = '';
+      cfg.stops.forEach((st, idx) => {
+        const pin = document.createElement('div');
+        pin.className = `grad-stop-pin${idx === cfg.activeStopIdx ? ' active' : ''}`;
+        pin.style.left = `${(st.pos * 100).toFixed(1)}%`;
+        pin.style.backgroundColor = st.color;
+        pin.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          cfg.activeStopIdx = idx;
+          renderGradUI();
+          const onMove = (ev) => {
+            const r = track.getBoundingClientRect();
+            st.pos = Math.max(0, Math.min(1, (ev.clientX - r.left) / Math.max(1, r.width)));
+            renderGradUI();
+          };
+          const onUp = () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+          };
+          window.addEventListener('pointermove', onMove);
+          window.addEventListener('pointerup', onUp);
+        });
+        track.appendChild(pin);
+      });
+
+      const active = cfg.stops[cfg.activeStopIdx] || cfg.stops[0];
+      if (active) {
+        if (colInp) colInp.value = active.color;
+        if (opInp) opInp.value = String(Math.round(active.opacity ?? 100));
+        if (posInp) posInp.value = String(Math.round((active.pos ?? 0) * 100));
+      }
+      if (delBtn) delBtn.disabled = cfg.stops.length <= 2;
+    };
+    this._renderGradientUI = renderGradUI;
+
+    document.getElementById('grad-type-tabs')?.querySelectorAll('[data-grad-type]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        cfg.type = btn.dataset.gradType;
+        document.getElementById('grad-type-tabs').querySelectorAll('[data-grad-type]').forEach((b) =>
+          b.classList.toggle('active', b === btn)
+        );
+      });
+    });
+
+    document.getElementById('btn-grad-reverse')?.addEventListener('click', () => {
+      cfg.stops.forEach((s) => { s.pos = 1 - s.pos; });
+      renderGradUI();
+    });
+
+    bar?.addEventListener('click', (e) => {
+      if (cfg.stops.length >= 6) return;
+      const r = bar.getBoundingClientRect();
+      const pos = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
+      cfg.stops.push({ pos, color: this.state.color || '#ffffff', opacity: 100 });
+      cfg.activeStopIdx = cfg.stops.length - 1;
+      renderGradUI();
+    });
+
+    colInp?.addEventListener('input', () => {
+      const active = cfg.stops[cfg.activeStopIdx];
+      if (active) { active.color = colInp.value; renderGradUI(); }
+    });
+    opInp?.addEventListener('input', () => {
+      const active = cfg.stops[cfg.activeStopIdx];
+      if (active) { active.opacity = Math.max(0, Math.min(100, parseFloat(opInp.value) || 0)); renderGradUI(); }
+    });
+    posInp?.addEventListener('input', () => {
+      const active = cfg.stops[cfg.activeStopIdx];
+      if (active) { active.pos = Math.max(0, Math.min(1, (parseFloat(posInp.value) || 0) / 100)); renderGradUI(); }
+    });
+    delBtn?.addEventListener('click', () => {
+      if (cfg.stops.length <= 2) return;
+      cfg.stops.splice(cfg.activeStopIdx, 1);
+      cfg.activeStopIdx = Math.max(0, cfg.activeStopIdx - 1);
+      renderGradUI();
+    });
+
+    renderGradUI();
+  }
+
+  commitGradientLayer(gp) {
+    const w = Math.max(64, Math.round(this.renderer.width));
+    const h = Math.max(64, Math.round(this.renderer.height));
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    const [sx0, sy0] = canvasToScreen(this.state.view, gp.p0[0], gp.p0[1]);
+    const [sx1, sy1] = canvasToScreen(this.state.view, gp.p1[0], gp.p1[1]);
+    let grad;
+    if (gp.type === 'radial') {
+      const r = Math.max(4, Math.hypot(sx1 - sx0, sy1 - sy0));
+      grad = ctx.createRadialGradient(sx0, sy0, 0, sx0, sy0, r);
+    } else {
+      grad = ctx.createLinearGradient(sx0, sy0, sx1, sy1);
+    }
+    const sorted = [...gp.stops].sort((a, b) => a.pos - b.pos);
+    for (const st of sorted) {
+      grad.addColorStop(Math.max(0, Math.min(1, st.pos)), st.rgba);
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    const dataUrl = c.toDataURL('image/png');
+    const [cx, cy] = screenToCanvas(this.state.view, w / 2, h / 2);
+    const cw = w * this.state.view.scale;
+    const ch = h * this.state.view.scale;
+    const viewAngle = this.state.view.angle || 0;
+    const opacity = this.state.opacity;
+    const img = new Image();
+    img.onload = () => {
+      this.pushHistory();
+      const id = this.nextLayerId++;
+      const active = this.getActiveLayer();
+      const parentId = active && active.type === 'group' ? active.id : (active?.parentId ?? null);
+      const layer = {
+        id,
+        type: 'image',
+        name: gp.type === 'radial' ? 'Gradient (Radial)' : 'Gradient (Linear)',
+        visible: true,
+        alpha: opacity,
+        locked: false,
+        parentId,
+        x: cx - cw / 2,
+        y: cy - ch / 2,
+        width: cw,
+        height: ch,
+        rotation: viewAngle,
+        flipX: false,
+        flipY: false,
+        dataUrl,
+        _img: img,
+      };
+      this.state.layers.push(layer);
+      this.state.activeLayerId = id;
+      this.state.selectedLayerIds = new Set([id]);
+      this.state.selection = {
+        strokeIds: new Set(),
+        imageLayerIds: new Set([id]),
+        bounds: getImageLayerBounds(layer),
+      };
+      this.updateSelectionBar();
+      this.renderLayersList();
+      this.requestRender(true);
+    };
+    img.src = dataUrl;
   }
 
   renderShapesGrid() {
@@ -3761,6 +4090,7 @@ class MillitonApp {
         // Cancel any in-progress single-finger draw/marquee
         this.state.workingStroke = null;
         this.state.previewStrokes = [];
+        this.state.gradientPreview = null;
         this.state.marquee = null;
         const pts = Array.from(this.activeTouches.values());
         this.pointerMode = 'pinch';
@@ -3825,6 +4155,21 @@ class MillitonApp {
       return;
     }
 
+    // Gradient tool (J): Illustrator-style live drag gradient
+    if (this.state.tool === 'gradient') {
+      this.pointerMode = 'gradient';
+      const cfg = this.state.gradientConfig;
+      this.state.gradientPreview = {
+        type: cfg.type,
+        p0: [cx, cy],
+        p1: [cx, cy],
+        opacity: this.state.opacity,
+        stops: cfg.stops.map((s) => ({ ...s, rgba: this._gradStopToRgba ? this._gradStopToRgba(s) : s.color })),
+      };
+      this.requestRender(false);
+      return;
+    }
+
     // Bucket fill (F)
     if (this.state.tool === 'bucket') {
       this.bucketFillAt(sx, sy);
@@ -3884,6 +4229,7 @@ class MillitonApp {
       this.state.workingStroke = {
         id: this.nextStrokeId++,
         brush: this.makeBrush(isEraser),
+        brushPreset: isEraser ? 'round' : this.state.brushPreset,
         flags: isEraser ? StrokeFlag.ERASER : 0,
         points: [startPt],
         pressures: [pressure],
@@ -4153,6 +4499,21 @@ class MillitonApp {
       return;
     }
 
+    if (this.pointerMode === 'gradient' && this.state.gradientPreview) {
+      let tx = cx, ty = cy;
+      if (e.ctrlKey) {
+        const p0 = this.state.gradientPreview.p0;
+        const dx = cx - p0[0], dy = cy - p0[1];
+        const len = Math.hypot(dx, dy);
+        const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 12)) * (Math.PI / 12);
+        tx = p0[0] + Math.cos(ang) * len;
+        ty = p0[1] + Math.sin(ang) * len;
+      }
+      this.state.gradientPreview.p1 = [tx, ty];
+      this.requestRender(false);
+      return;
+    }
+
     if (this.pointerMode === 'draw' && this.state.workingStroke) {
       let px = cx, py = cy;
       if (this.state.ruler.active) {
@@ -4288,6 +4649,18 @@ class MillitonApp {
 
     if (mode === 'rotate' || mode === 'drag-zoom') {
       this.saveCameraStateSync();
+      return;
+    }
+
+    if (mode === 'gradient' && this.state.gradientPreview) {
+      const gp = this.state.gradientPreview;
+      this.state.gradientPreview = null;
+      const dist = Math.hypot(gp.p1[0] - gp.p0[0], gp.p1[1] - gp.p0[1]);
+      if (dist > this.state.view.scale * 6) {
+        this.commitGradientLayer(gp);
+      } else {
+        this.requestRender(false);
+      }
       return;
     }
 
@@ -5574,6 +5947,7 @@ class MillitonApp {
         const blockingModals = [
           'exp-fullscreen-modal',
           'export-png-modal',
+          'brush-editor-modal',
           'shape-editor-modal',
           'shortcuts-modal',
           'options-modal',
@@ -5626,6 +6000,7 @@ class MillitonApp {
         this.state.altAnchorPos = null;
         this.state.workingStroke = null;
         this.state.previewStrokes = [];
+        this.state.gradientPreview = null;
         this.state.marquee = null;
         this.state.freePolyPoints = [];
         this.state.bezierState = null;
@@ -5811,6 +6186,7 @@ class MillitonApp {
       else if (k === 'y') this.setTool('symmetry');
       else if (k === 't') this.setTool('text');
       else if (k === 'f') this.setTool('bucket');
+      else if (k === 'j') this.setTool('gradient');
       else if (k === 'u') this.setTool('shape');
       else if (k === 'h') this.setTool('pan');
       else if (k === '[') this.adjustActiveBrushSize(-3);
@@ -6051,6 +6427,15 @@ class MillitonApp {
         const layer = { ...img, type: 'image' };
         this.hydrateImageLayer(layer);
         byId.set(layer.id, layer);
+      }
+    }
+    if (ext.strokeStyles && typeof ext.strokeStyles === 'object') {
+      for (const l of byId.values()) {
+        if (l.type === 'vector' && Array.isArray(l.strokes)) {
+          for (const s of l.strokes) {
+            if (ext.strokeStyles[s.id]) s.brushPreset = ext.strokeStyles[s.id];
+          }
+        }
       }
     }
     if (ext.parentMap && typeof ext.parentMap === 'object') {

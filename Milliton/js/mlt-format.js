@@ -632,6 +632,7 @@ export function buildMillitonExtension(layers) {
       parentId: l.parentId ?? null,
       attachedLayerId: l.attachedLayerId ?? null,
       textMeta: l.textMeta || null,
+      gradientMeta: l.gradientMeta || null,
       _baseCssWidth: l._baseCssWidth || null,
       _baseCssHeight: l._baseCssHeight || null,
       _baseViewScale: l._baseViewScale || null,
@@ -665,7 +666,19 @@ export function buildMillitonExtension(layers) {
 
   const layerOrder = layers.map((l) => l.id);
 
-  if (imageLayers.length === 0 && groups.length === 0) {
+  const strokeStyles = {};
+  for (const l of layers) {
+    if (l.type === 'vector' && Array.isArray(l.strokes)) {
+      for (const s of l.strokes) {
+        if (s.brushPreset && s.brushPreset !== 'round') {
+          strokeStyles[s.id] = s.brushPreset;
+        }
+      }
+    }
+  }
+  const hasStrokeStyles = Object.keys(strokeStyles).length > 0;
+
+  if (imageLayers.length === 0 && groups.length === 0 && !hasStrokeStyles) {
     return null;
   }
 
@@ -676,5 +689,6 @@ export function buildMillitonExtension(layers) {
     groups,
     parentMap,
     imageLayers,
+    strokeStyles: hasStrokeStyles ? strokeStyles : undefined,
   };
 }

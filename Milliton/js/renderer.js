@@ -7,6 +7,7 @@
 // - Cached sceneCanvas + screen-space point LOD decimation for smooth 60 FPS on large maps
 
 import { StrokeFlag, LayerEffectType } from './mlt-format.js';
+import { findBrushById, mulberry32, getTintedTipCanvas } from './brushes.js?v=20261227s';
 
 export function canvasToScreen(view, cx, cy) {
   const dx = cx - view.panCenter[0];
@@ -258,6 +259,9 @@ export class CanvasRenderer {
     if (state.bezierState) {
       this.drawBezierHandles(ctx, view, state.bezierState);
     }
+    if (state.gradientPreview) {
+      this.drawGradientPreview(ctx, view, state.gradientPreview);
+    }
 
     // 6. Ruler & Symmetry interactive guides
     if (state.ruler && state.ruler.active) {
@@ -487,7 +491,9 @@ export class CanvasRenderer {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    if (nPts === 1) {
+    if (!isEraser && stroke.brushPreset && stroke.brushPreset !== 'round') {
+      this.drawStyledStroke(ctx, screenPts, screenPress, rawDiamPx, col, finalAlpha, stroke);
+    } else if (nPts === 1) {
       ctx.fillStyle = isEraser ? 'rgba(0,0,0,1)' : `rgba(${col.r},${col.g},${col.b},${finalAlpha})`;
       ctx.beginPath();
       ctx.arc(screenPts[0], screenPts[1], Math.max(0.5, baseRadiusPx * screenPress[0]), 0, Math.PI * 2);
@@ -554,6 +560,175 @@ export class CanvasRenderer {
       }
       ctx.stroke();
     }
+  }
+
+  drawStyledStroke(ctx, screenPts, screenPress, rawDiamPx, col, finalAlpha, stroke) {
+    const preset = findBrushById(stroke.brushPreset);
+    const kind = preset?.kind || 'round';
+    const rgbCss = `rgb(${col.r},${col.g},${col.b})`;
+    const rgbaCss = `rgba(${col.r},${col.g},${col.b},${finalAlpha})`;
+    const nPts = screenPress.length;
+
+    if (kind === 'dashed') {
+      ctx.strokeStyle = rgbaCss;
+      ctx.lineWidth = Math.max(0.9, rawDiamPx * (screenPress[0] || 1));
+      ctx.setLineDash([Math.max(4, rawDiamPx * 2.2), Math.max(4, rawDiamPx * 1.8)]);
+      ctx.beginPath();
+      ctx.moveTo(screenPts[0], screenPts[1]);
+      for (let i = 2; i < screenPts.length; i += 2) ctx.lineTo(screenPts[i], screenPts[i + 1]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      return;
+    }
+
+    if (kind === 'soft' || kind === 'watercolor') {
+      const sctx = this.strokeCtx;
+      sctx.save();
+      sctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      sctx.clearRect(0, 0, this.width, this.height);
+      sctx.lineCap = 'round';
+      sctx.lineJoin = 'round';
+      sctx.strokeStyle = rgbCss;
+      sctx.shadowColor = rgbCss;
+      sctx.shadowBlur = Math.max(2, rawDiamPx * (kind === 'soft' ? 0.65 : 0.3));
+      sctx.lineWidth = Math.max(1, rawDiamPx * (kind === 'soft' ? 0.72 : 1.05));
+      sctx.beginPath();
+      sctx.moveTo(screenPts[0], screenPts[1]);
+      for (let i = 2; i < screenPts.length; i += 2) sctx.lineTo(screenPts[i], screenPts[i + 1]);
+      sctx.stroke();
+      sctx.restore();
+      ctx.globalAlpha *= kind === 'watercolor' ? finalAlpha * 0.62 : finalAlpha;
+      ctx.drawImage(this.strokeCanvas, 0, 0, this.width, this.height);
+      return;
+    }
+
+    const spacing = Math.max(0.08, preset.spacing || 0.2);
+    const scatter = preset.scatter || 0;
+    const step = Math.max(1.5, rawDiamPx * spacing);
+    const rng = mulberry32((stroke.id || 1) * 2654435761);
+    const tipCanvas = kind === 'custom' && preset.tipDataUrl ? getTintedTipCanvas(preset.tipDataUrl, rgbCss) : null;
+
+    ctx.fillStyle = rgbCss;
+    let carry = 0;
+
+    const stampAt = (x, y, diam, angle) => {
+      if (kind === 'custom' && tipCanvas) {
+        const ox = scatter > 0 ? (rng() - 0.5) * diam * scatter * 2 : 0;
+        const oy = scatter > 0 ? (rng() - 0.5) * diam * scatter * 2 : 0;
+        ctx.save();
+        ctx.globalAlpha = finalAlpha;
+        ctx.translate(x + ox, y + oy);
+        if (preset.angleFollow) ctx.rotate(angle);
+        ctx.drawImage(tipCanvas, -diam / 2, -diam / 2, diam, diam);
+        ctx.restore();
+        return;
+      }
+      if (kind === 'flat') {
+        ctx.save();
+        ctx.globalAlpha = finalAlpha;
+        ctx.translate(x, y);
+        ctx.rotate((preset.angleDeg || -35) * (Math.PI / 180));
+        ctx.fillRect(-diam * 0.55, -Math.max(1, diam * 0.14), diam * 1.1, Math.max(2, diam * 0.28));
+        ctx.restore();
+        return;
+      }
+      if (kind === 'pencil' || kind === 'charcoal') {
+        const dots = kind === 'charcoal' ? 7 : 4;
+        const spread = diam * (kind === 'charcoal' ? 0.58 : 0.4);
+        for (let k = 0; k < dots; k++) {
+          const rx = (rng() - 0.5) * spread * 2;
+          const ry = (rng() - 0.5) * spread * 2;
+          const dr = Math.max(0.6, diam * (kind === 'charcoal' ? 0.14 + rng() * 0.22 : 0.12 + rng() * 0.16));
+          ctx.globalAlpha = finalAlpha * (0.32 + rng() * 0.55);
+          ctx.beginPath();
+          ctx.arc(x + rx, y + ry, dr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        return;
+      }
+      if (kind === 'spray') {
+        const dots = Math.min(18, Math.max(5, Math.round(diam * 0.45)));
+        const maxR = Math.max(4, diam * 1.2);
+        for (let k = 0; k < dots; k++) {
+          const a = rng() * Math.PI * 2;
+          const rad = Math.sqrt(rng()) * maxR;
+          const dr = Math.max(0.6, 0.7 + rng() * Math.min(3.5, diam * 0.12));
+          ctx.globalAlpha = finalAlpha * (0.4 + rng() * 0.6);
+          ctx.beginPath();
+          ctx.arc(x + Math.cos(a) * rad, y + Math.sin(a) * rad, dr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    };
+
+    stampAt(screenPts[0], screenPts[1], Math.max(1, rawDiamPx * (screenPress[0] || 1)), 0);
+    for (let i = 1; i < nPts; i++) {
+      const x0 = screenPts[(i - 1) * 2], y0 = screenPts[(i - 1) * 2 + 1];
+      const x1 = screenPts[i * 2], y1 = screenPts[i * 2 + 1];
+      const segLen = Math.hypot(x1 - x0, y1 - y0);
+      if (segLen < 0.01) continue;
+      const angle = Math.atan2(y1 - y0, x1 - x0);
+      let d = step - carry;
+      while (d <= segLen) {
+        const t = d / segLen;
+        const p = (screenPress[i - 1] || 1) + ((screenPress[i] || 1) - (screenPress[i - 1] || 1)) * t;
+        stampAt(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, Math.max(1, rawDiamPx * p), angle);
+        d += step;
+      }
+      carry = segLen - (d - step);
+    }
+  }
+
+  drawGradientPreview(ctx, view, gp) {
+    const [sx0, sy0] = canvasToScreen(view, gp.p0[0], gp.p0[1]);
+    const [sx1, sy1] = canvasToScreen(view, gp.p1[0], gp.p1[1]);
+    ctx.save();
+    let grad;
+    if (gp.type === 'radial') {
+      const r = Math.max(4, Math.hypot(sx1 - sx0, sy1 - sy0));
+      grad = ctx.createRadialGradient(sx0, sy0, 0, sx0, sy0, r);
+    } else {
+      grad = ctx.createLinearGradient(sx0, sy0, sx1, sy1);
+    }
+    const sorted = [...gp.stops].sort((a, b) => a.pos - b.pos);
+    for (const st of sorted) {
+      grad.addColorStop(Math.max(0, Math.min(1, st.pos)), st.rgba);
+    }
+    ctx.globalAlpha = gp.opacity ?? 1;
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, this.width, this.height);
+
+    // Illustrator-style gradient annotator line + stop handles
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.75)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(sx0, sy0);
+    ctx.lineTo(sx1, sy1);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(sx0, sy0);
+    ctx.lineTo(sx1, sy1);
+    ctx.stroke();
+
+    for (const st of sorted) {
+      const hx = sx0 + (sx1 - sx0) * st.pos;
+      const hy = sy0 + (sy1 - sy0) * st.pos;
+      ctx.beginPath();
+      ctx.arc(hx, hy, 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = st.color;
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.strokeStyle = '#111111';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   drawBezierHandles(ctx, view, bz) {
