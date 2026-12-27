@@ -1134,10 +1134,26 @@ class MillitonApp {
 
     // Mobile adaptive dock tabs (bottom in portrait, side in landscape)
     const mobDockBtns = Array.from(document.querySelectorAll('.mob-dock-btn'));
+    const isMobileViewport = () =>
+      window.matchMedia('(max-width: 900px), (pointer: coarse) and (max-width: 1024px)').matches;
+    this.isMobileViewport = isMobileViewport;
+
     const closeAllMobPanels = () => {
       document.querySelectorAll('.float-panel.mob-open').forEach((p) => p.classList.remove('mob-open'));
       mobDockBtns.forEach((b) => b.classList.remove('active'));
     };
+    this.closeAllMobPanels = closeAllMobPanels;
+
+    const openMobilePanel = (panelId) => {
+      const panel = document.getElementById(panelId);
+      if (!panel) return;
+      closeAllMobPanels();
+      panel.classList.remove('hidden', 'collapsed');
+      panel.classList.add('mob-open');
+      mobDockBtns.forEach((b) => b.classList.toggle('active', b.dataset.mobPanel === panelId));
+    };
+    this.openMobilePanel = openMobilePanel;
+
     mobDockBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         const panel = document.getElementById(btn.dataset.mobPanel);
@@ -1827,8 +1843,12 @@ class MillitonApp {
 
       syncTextControlsUI();
       if (textPanel) {
-        textPanel.classList.remove('hidden', 'collapsed');
-        this.panelManager?.bringToFront(textPanel);
+        if (this.isMobileViewport && this.isMobileViewport()) {
+          this.openMobilePanel('panel-text');
+        } else {
+          textPanel.classList.remove('hidden', 'collapsed');
+          this.panelManager?.bringToFront(textPanel);
+        }
       }
     };
     this._loadTextLayerIntoPanel = loadTextLayerIntoPanel;
@@ -1844,8 +1864,12 @@ class MillitonApp {
       }
       syncTextControlsUI();
       if (textPanel) {
-        textPanel.classList.remove('hidden', 'collapsed');
-        this.panelManager?.bringToFront(textPanel);
+        if (this.isMobileViewport && this.isMobileViewport()) {
+          this.openMobilePanel('panel-text');
+        } else {
+          textPanel.classList.remove('hidden', 'collapsed');
+          this.panelManager?.bringToFront(textPanel);
+        }
       }
       setTimeout(() => textInput.focus(), 10);
     };
@@ -1929,7 +1953,10 @@ class MillitonApp {
       this._textEditHistoryId = null;
       this.state.selection = null;
       this.updateSelectionBar();
-      if (textPanel) textPanel.classList.add('hidden');
+      if (textPanel) {
+        textPanel.classList.add('hidden');
+        textPanel.classList.remove('mob-open');
+      }
       textInput.blur();
       this.requestRender(true);
     };
@@ -2378,9 +2405,15 @@ class MillitonApp {
     this.state.tool = tool;
     this.toolbar?.onToolActivated(tool);
 
-    // Contextual auto-open/close of Shapes, BattleGrid & Text panels on desktop
-    const isMobile = window.matchMedia('(max-width: 900px)').matches;
-    if (!isMobile) {
+    // Contextual auto-open/close of Shapes, BattleGrid & Text panels
+    const isMobile = this.isMobileViewport ? this.isMobileViewport() : window.matchMedia('(max-width: 900px)').matches;
+    if (isMobile) {
+      if (tool === 'text') {
+        this.openMobilePanel?.('panel-text');
+      } else if (this._editingTextLayerId == null) {
+        document.getElementById('panel-text')?.classList.remove('mob-open');
+      }
+    } else {
       const shapesPanel = document.getElementById('panel-shapes');
       const bgPanel = document.getElementById('panel-battlegrid');
       const txtPanel = document.getElementById('panel-text');
@@ -4994,7 +5027,9 @@ class MillitonApp {
         this._textEditHistoryId = null;
         if (this._syncTextInputPreview) this._syncTextInputPreview();
         if (this.state.tool !== 'text') {
-          document.getElementById('panel-text')?.classList.add('hidden');
+          const tp = document.getElementById('panel-text');
+          tp?.classList.add('hidden');
+          tp?.classList.remove('mob-open');
         }
       }
       return;
@@ -6257,6 +6292,8 @@ class MillitonApp {
     const snapCanvas = document.getElementById('export-snap-canvas');
     const btnConfirm = document.getElementById('btn-snap-confirm');
     const btnCancel = document.getElementById('btn-snap-cancel');
+    const btnZoomIn = document.getElementById('btn-snap-zin');
+    const btnZoomOut = document.getElementById('btn-snap-zout');
     if (!overlay || !snapCanvas) return;
 
     const appEl = document.getElementById('app');
@@ -6368,9 +6405,20 @@ class MillitonApp {
       overlay.removeEventListener('wheel', onSnapWheel);
       btnConfirm?.removeEventListener('click', confirmSnap);
       btnCancel?.removeEventListener('click', cancelSnap);
+      btnZoomIn?.removeEventListener('click', onSnapZoomIn);
+      btnZoomOut?.removeEventListener('click', onSnapZoomOut);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('keydown', onKey);
+    };
+
+    const onSnapZoomIn = () => {
+      this.zoomAtScreenPoint(this.renderer.width / 2, this.renderer.height / 2, 1 / 1.25);
+      drawOverlay();
+    };
+    const onSnapZoomOut = () => {
+      this.zoomAtScreenPoint(this.renderer.width / 2, this.renderer.height / 2, 1.25);
+      drawOverlay();
     };
 
     const confirmSnap = () => {
@@ -6545,6 +6593,8 @@ class MillitonApp {
     overlay.addEventListener('wheel', onSnapWheel, { passive: false });
     btnConfirm?.addEventListener('click', confirmSnap);
     btnCancel?.addEventListener('click', cancelSnap);
+    btnZoomIn?.addEventListener('click', onSnapZoomIn);
+    btnZoomOut?.addEventListener('click', onSnapZoomOut);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('keydown', onKey);

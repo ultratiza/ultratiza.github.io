@@ -2068,3 +2068,64 @@ input[type="range"] {
 .tb-tile.hidden-tile:hover {
   opacity: 1;
 }
+
+
+/* MOBILE ADAPTATIONS FOR TEXT PANEL, SNAP EXPORT, FULLSCREEN PREVIEW, LAYERS & MODALS */
+.export-snap-overlay,
+.export-snap-overlay canvas,
+.exp-fs-stage {
+  touch-action: none;
+}
+
+.layers-footer {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 900px), (pointer: coarse) and (max-width: 1024px) {
+  .modal-card {
+    max-width: 96vw !important;
+    max-height: 90vh !important;
+    width: auto !important;
+  }
+
+  .modal-body {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .exp-layout {
+    flex-direction: column !important;
+    gap: 10px !important;
+  }
+
+  .exp-left,
+  .exp-right {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  .export-snap-banner {
+    max-width: 94vw;
+    flex-wrap: wrap;
+    justify-content: center;
+    font-size: 11px;
+    gap: 5px;
+    padding: 5px 8px;
+  }
+
+  #panel-text.mob-open .text-panel-body {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  #panel-text.mob-open {
+    max-height: 46vh !important;
+  }
+}
+
+@media (max-width: 900px) and (orientation: landscape), (pointer: coarse) and (max-width: 1024px) and (orientation: landscape) {
+  #panel-text.mob-open {
+    max-height: calc(100vh - 28px) !important;
+    width: 268px !important;
+  }
+}
