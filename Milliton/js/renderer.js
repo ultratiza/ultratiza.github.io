@@ -112,6 +112,33 @@ function normPressure(p) {
   return Math.max(0.08, Math.min(1.5, p));
 }
 
+// Liang-Barsky segment clip against a screen-space rectangle.
+// Prevents Skia/Chromium GPU crashes from huge offscreen coordinates or million-dash paths at extreme zoom.
+function clipSegmentToRect(x0, y0, x1, y1, minX, minY, maxX, maxY) {
+  if (!isFinite(x0) || !isFinite(y0) || !isFinite(x1) || !isFinite(y1)) return null;
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  let t0 = 0;
+  let t1 = 1;
+  const p = [-dx, dx, -dy, dy];
+  const q = [x0 - minX, maxX - x0, y0 - minY, maxY - y0];
+  for (let i = 0; i < 4; i++) {
+    if (p[i] === 0) {
+      if (q[i] < 0) return null;
+    } else {
+      const r = q[i] / p[i];
+      if (p[i] < 0) {
+        if (r > t1) return null;
+        if (r > t0) t0 = r;
+      } else {
+        if (r < t0) return null;
+        if (r < t1) t1 = r;
+      }
+    }
+  }
+  return [x0 + t0 * dx, y0 + t0 * dy, x0 + t1 * dx, y0 + t1 * dy, t0, t1];
+}
+
 export class CanvasRenderer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -296,10 +323,14 @@ export class CanvasRenderer {
   }
 
   drawGrid(ctx, view, gridSizeCanvas, gridType = 'square') {
+    if (!isFinite(gridSizeCanvas) || gridSizeCanvas <= 0 || !isFinite(view.scale) || view.scale <= 0) return;
     const vis = this.getVisibleCanvasBounds(view);
     let step = gridSizeCanvas;
-    while (step / view.scale < 14) step *= 2;
-    while (step / view.scale > 400) step /= 2;
+    let guard = 0;
+    while (step / view.scale < 14 && guard++ < 128) step *= 2;
+    guard = 0;
+    while (step / view.scale > 400 && guard++ < 128) step /= 2;
+    if (!isFinite(step) || step <= 0) return;
 
     const bg = view.backgroundColor || [1, 1, 1];
     const lum = bg[0] * 0.299 + bg[1] * 0.587 + bg[2] * 0.114;
@@ -335,20 +366,26 @@ export class CanvasRenderer {
     } else {
       const startX = Math.floor(vis.minX / step) * step;
       const startY = Math.floor(vis.minY / step) * step;
-      ctx.beginPath();
-      for (let x = startX; x <= vis.maxX + step; x += step) {
-        const [sx0, sy0] = canvasToScreen(view, x, vis.minY - step);
-        const [sx1, sy1] = canvasToScreen(view, x, vis.maxY + step);
-        ctx.moveTo(sx0, sy0);
-        ctx.lineTo(sx1, sy1);
+      const countX = Math.ceil((vis.maxX - startX) / step);
+      const countY = Math.ceil((vis.maxY - startY) / step);
+      if (countX <= 400 && countY <= 400) {
+        ctx.beginPath();
+        for (let i = 0; i <= countX + 1; i++) {
+          const x = startX + i * step;
+          const [sx0, sy0] = canvasToScreen(view, x, vis.minY - step);
+          const [sx1, sy1] = canvasToScreen(view, x, vis.maxY + step);
+          const cl = clipSegmentToRect(sx0, sy0, sx1, sy1, -32, -32, this.width + 32, this.height + 32);
+          if (cl) { ctx.moveTo(cl[0], cl[1]); ctx.lineTo(cl[2], cl[3]); }
+        }
+        for (let j = 0; j <= countY + 1; j++) {
+          const y = startY + j * step;
+          const [sx0, sy0] = canvasToScreen(view, vis.minX - step, y);
+          const [sx1, sy1] = canvasToScreen(view, vis.maxX + step, y);
+          const cl = clipSegmentToRect(sx0, sy0, sx1, sy1, -32, -32, this.width + 32, this.height + 32);
+          if (cl) { ctx.moveTo(cl[0], cl[1]); ctx.lineTo(cl[2], cl[3]); }
+        }
+        ctx.stroke();
       }
-      for (let y = startY; y <= vis.maxY + step; y += step) {
-        const [sx0, sy0] = canvasToScreen(view, vis.minX - step, y);
-        const [sx1, sy1] = canvasToScreen(view, vis.maxX + step, y);
-        ctx.moveTo(sx0, sy0);
-        ctx.lineTo(sx1, sy1);
-      }
-      ctx.stroke();
     }
 
     const [ox, oy] = canvasToScreen(view, 0, 0);
@@ -362,18 +399,90 @@ export class CanvasRenderer {
 
   drawImageLayer(ctx, view, layer, effectiveAlpha = null) {
     if (!layer._img || !layer._img.complete) return;
+    const imgW = layer._img.naturalWidth || layer._img.width;
+    const imgH = layer._img.naturalHeight || layer._img.height;
+    if (!imgW || !imgH || !layer.width || !layer.height) return;
+
+    // Fast AABB cull against visible canvas bounds
+    const vis = this.getVisibleCanvasBounds(view);
+    const lb = getImageLayerBounds(layer);
+    if (lb.maxX < vis.minX || lb.minX > vis.maxX || lb.maxY < vis.minY || lb.minY > vis.maxY) return;
+
     const cx = layer.x + layer.width / 2;
     const cy = layer.y + layer.height / 2;
     const [sx, sy] = canvasToScreen(view, cx, cy);
     const sw = layer.width / view.scale;
     const sh = layer.height / view.scale;
+    if (!isFinite(sw) || !isFinite(sh) || sw < 0.25 || sh < 0.25) return;
+
+    const rot = (layer.rotation || 0) - view.angle;
+    const fx = layer.flipX ? -1 : 1;
+    const fy = layer.flipY ? -1 : 1;
 
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, effectiveAlpha ?? layer.alpha ?? 1));
-    ctx.translate(sx, sy);
-    ctx.rotate((layer.rotation || 0) - view.angle);
-    ctx.scale(layer.flipX ? -1 : 1, layer.flipY ? -1 : 1);
-    ctx.drawImage(layer._img, -sw / 2, -sh / 2, sw, sh);
+
+    // At extreme zoom-in, never pass a 100,000px+ destination rect to Skia's drawImage (causes GPU OOM/crash).
+    // Instead, crop the source image to only the visible viewport slice!
+    if (sw > 4096 || sh > 4096) {
+      const cosR = Math.cos(-rot);
+      const sinR = Math.sin(-rot);
+      const vCorners = [
+        [0, 0],
+        [this.width, 0],
+        [this.width, this.height],
+        [0, this.height],
+      ];
+      let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
+      for (const [vx, vy] of vCorners) {
+        const dx = vx - sx;
+        const dy = vy - sy;
+        const lx = (dx * cosR - dy * sinR) * fx;
+        const ly = (dy * cosR + dx * sinR) * fy;
+        const u = lx / sw + 0.5;
+        const v = ly / sh + 0.5;
+        if (u < uMin) uMin = u;
+        if (u > uMax) uMax = u;
+        if (v < vMin) vMin = v;
+        if (v > vMax) vMax = v;
+      }
+      // Pad by 2 source pixels for smooth bilinear sampling at edges
+      const padU = 2 / imgW;
+      const padV = 2 / imgH;
+      uMin = Math.max(0, uMin - padU);
+      uMax = Math.min(1, uMax + padU);
+      vMin = Math.max(0, vMin - padV);
+      vMax = Math.min(1, vMax + padV);
+      if (uMax <= uMin || vMax <= vMin) {
+        ctx.restore();
+        return;
+      }
+      const srcX = uMin * imgW;
+      const srcY = vMin * imgH;
+      const srcW = Math.max(1e-4, (uMax - uMin) * imgW);
+      const srcH = Math.max(1e-4, (vMax - vMin) * imgH);
+      // Compute center of the visible slice in screen space so translate() stays near the viewport!
+      const uMid = (uMin + uMax) * 0.5;
+      const vMid = (vMin + vMax) * 0.5;
+      const localMidX = (uMid - 0.5) * sw * fx;
+      const localMidY = (vMid - 0.5) * sh * fy;
+      const cosF = Math.cos(rot);
+      const sinF = Math.sin(rot);
+      const sliceSx = sx + localMidX * cosF - localMidY * sinF;
+      const sliceSy = sy + localMidY * cosF + localMidX * sinF;
+      const dstW = (uMax - uMin) * sw;
+      const dstH = (vMax - vMin) * sh;
+
+      ctx.translate(sliceSx, sliceSy);
+      ctx.rotate(rot);
+      ctx.scale(fx, fy);
+      ctx.drawImage(layer._img, srcX, srcY, srcW, srcH, -dstW / 2, -dstH / 2, dstW, dstH);
+    } else {
+      ctx.translate(sx, sy);
+      ctx.rotate(rot);
+      ctx.scale(fx, fy);
+      ctx.drawImage(layer._img, -sw / 2, -sh / 2, sw, sh);
+    }
     ctx.restore();
   }
 
@@ -491,22 +600,32 @@ export class CanvasRenderer {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
+    // EXTREME ZOOM-IN SAFETY:
+    // Passing huge lineWidth (>2048px) or huge offscreen coordinates to Skia's GPU 2D path stroker
+    // causes GPU OOM / renderer crashes. Render giant-radius strokes with exact viewport-bounded geometry!
+    if (rawDiamPx > 2048) {
+      this.drawGiantStrokeSafe(ctx, screenPts, screenPress, baseRadiusPx, col, finalAlpha, isEraser);
+      ctx.restore();
+      return;
+    }
+
+    const pad = Math.ceil(rawDiamPx * 0.8) + 64;
+    const minX = -pad, minY = -pad, maxX = this.width + pad, maxY = this.height + pad;
+
     if (!isEraser && stroke.brushPreset && stroke.brushPreset !== 'round') {
       this.drawStyledStroke(ctx, screenPts, screenPress, rawDiamPx, col, finalAlpha, stroke);
     } else if (nPts === 1) {
-      ctx.fillStyle = isEraser ? 'rgba(0,0,0,1)' : `rgba(${col.r},${col.g},${col.b},${finalAlpha})`;
-      ctx.beginPath();
-      ctx.arc(screenPts[0], screenPts[1], Math.max(0.5, baseRadiusPx * screenPress[0]), 0, Math.PI * 2);
-      ctx.fill();
+      const r = Math.max(0.5, baseRadiusPx * screenPress[0]);
+      if (screenPts[0] >= -r - 8 && screenPts[0] <= this.width + r + 8 && screenPts[1] >= -r - 8 && screenPts[1] <= this.height + r + 8) {
+        ctx.fillStyle = isEraser ? 'rgba(0,0,0,1)' : `rgba(${col.r},${col.g},${col.b},${finalAlpha})`;
+        ctx.beginPath();
+        ctx.arc(screenPts[0], screenPts[1], r, 0, Math.PI * 2);
+        ctx.fill();
+      }
     } else if (!variesPressure) {
       ctx.strokeStyle = isEraser ? 'rgba(0,0,0,1)' : `rgba(${col.r},${col.g},${col.b},${finalAlpha})`;
       ctx.lineWidth = Math.max(0.75, rawDiamPx * screenPress[0]);
-      ctx.beginPath();
-      ctx.moveTo(screenPts[0], screenPts[1]);
-      for (let i = 2; i < screenPts.length; i += 2) {
-        ctx.lineTo(screenPts[i], screenPts[i + 1]);
-      }
-      ctx.stroke();
+      this.strokeClippedPolyline(ctx, screenPts, minX, minY, maxX, maxY);
     } else if (!isEraser && finalAlpha < 0.98) {
       // Composite variable-pressure translucent stroke ONCE via strokeCanvas so segments never self-darken!
       const sctx = this.strokeCtx;
@@ -516,46 +635,215 @@ export class CanvasRenderer {
       sctx.lineCap = 'round';
       sctx.lineJoin = 'round';
       sctx.strokeStyle = `rgb(${col.r},${col.g},${col.b})`;
-      this.strokeVariableSegments(sctx, screenPts, screenPress, rawDiamPx);
+      this.strokeVariableSegments(sctx, screenPts, screenPress, rawDiamPx, minX, minY, maxX, maxY);
       sctx.restore();
 
       ctx.globalAlpha *= finalAlpha;
       ctx.drawImage(this.strokeCanvas, 0, 0, this.width, this.height);
     } else {
       ctx.strokeStyle = isEraser ? 'rgba(0,0,0,1)' : `rgb(${col.r},${col.g},${col.b})`;
-      this.strokeVariableSegments(ctx, screenPts, screenPress, rawDiamPx);
+      this.strokeVariableSegments(ctx, screenPts, screenPress, rawDiamPx, minX, minY, maxX, maxY);
     }
 
     if (highlight && !isEraser) {
       ctx.globalAlpha = 1;
       ctx.strokeStyle = 'rgba(104, 151, 207, 0.55)';
-      ctx.lineWidth = Math.max(2, rawDiamPx + 3);
-      ctx.beginPath();
-      ctx.moveTo(screenPts[0], screenPts[1]);
-      for (let i = 2; i < screenPts.length; i += 2) {
-        ctx.lineTo(screenPts[i], screenPts[i + 1]);
-      }
-      ctx.stroke();
+      ctx.lineWidth = Math.max(2, Math.min(2048, rawDiamPx + 3));
+      this.strokeClippedPolyline(ctx, screenPts, minX, minY, maxX, maxY);
     }
 
     ctx.restore();
   }
 
-  strokeVariableSegments(ctx, screenPts, screenPress, rawDiamPx) {
-    // Batch consecutive segments with similar quantized width to cut draw calls massively
+  strokeClippedPolyline(ctx, screenPts, minX, minY, maxX, maxY) {
+    ctx.beginPath();
+    let hasSeg = false;
+    let penX = NaN, penY = NaN;
+    for (let i = 2; i < screenPts.length; i += 2) {
+      const cl = clipSegmentToRect(
+        screenPts[i - 2], screenPts[i - 1],
+        screenPts[i], screenPts[i + 1],
+        minX, minY, maxX, maxY
+      );
+      if (!cl) {
+        penX = NaN;
+        continue;
+      }
+      if (Math.abs(cl[0] - penX) > 0.01 || Math.abs(cl[1] - penY) > 0.01) {
+        ctx.moveTo(cl[0], cl[1]);
+      }
+      ctx.lineTo(cl[2], cl[3]);
+      penX = cl[2];
+      penY = cl[3];
+      hasSeg = true;
+    }
+    if (hasSeg) ctx.stroke();
+  }
+
+  drawGiantStrokeSafe(ctx, screenPts, screenPress, baseRadiusPx, col, finalAlpha, isEraser) {
+    const vcx = this.width * 0.5;
+    const vcy = this.height * 0.5;
+    const vRad = Math.hypot(vcx, vcy) + 8;
+    const nPts = screenPress.length;
+    const fillCss = isEraser ? 'rgba(0,0,0,1)' : `rgba(${col.r},${col.g},${col.b},${finalAlpha})`;
+
+    const visibleSegs = [];
+    const segCount = Math.max(1, nPts - 1);
+
+    for (let i = 0; i < segCount; i++) {
+      const x0 = screenPts[i * 2];
+      const y0 = screenPts[i * 2 + 1];
+      const x1 = nPts > 1 ? screenPts[(i + 1) * 2] : x0;
+      const y1 = nPts > 1 ? screenPts[(i + 1) * 2 + 1] : y0;
+      const pAvg = nPts > 1 ? (screenPress[i] + screenPress[i + 1]) * 0.5 : screenPress[0];
+      const segR = baseRadiusPx * pAvg;
+
+      const vx = x1 - x0;
+      const vy = y1 - y0;
+      const lenSq = vx * vx + vy * vy;
+      let t = 0;
+      if (lenSq > 1e-6) {
+        t = Math.max(0, Math.min(1, ((vcx - x0) * vx + (vcy - y0) * vy) / lenSq));
+      }
+      const px = x0 + t * vx;
+      const py = y0 + t * vy;
+      const dx = vcx - px;
+      const dy = vcy - py;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist + vRad <= segR) {
+        // Entire viewport is strictly inside this giant stroke!
+        ctx.fillStyle = fillCss;
+        ctx.fillRect(0, 0, this.width, this.height);
+        return;
+      }
+      if (dist <= segR + vRad) {
+        visibleSegs.push({ x0, y0, x1, y1, px, py, dx, dy, dist, t, segR });
+      }
+    }
+
+    if (visibleSegs.length === 0) return;
+
+    const useOffscreen = !isEraser && finalAlpha < 0.98 && visibleSegs.length > 1;
+    const target = useOffscreen ? this.strokeCtx : ctx;
+    if (useOffscreen) {
+      target.save();
+      target.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      target.clearRect(0, 0, this.width, this.height);
+      target.fillStyle = `rgb(${col.r},${col.g},${col.b})`;
+      target.strokeStyle = `rgb(${col.r},${col.g},${col.b})`;
+      target.lineCap = 'round';
+      target.lineJoin = 'round';
+    } else {
+      target.fillStyle = fillCss;
+      target.strokeStyle = fillCss;
+    }
+
+    const span = vRad * 3;
+    for (const seg of visibleSegs) {
+      if (seg.segR <= 1024) {
+        const pad = Math.ceil(seg.segR) + 32;
+        const cl = clipSegmentToRect(seg.x0, seg.y0, seg.x1, seg.y1, -pad, -pad, this.width + pad, this.height + pad);
+        if (cl) {
+          target.lineWidth = seg.segR * 2;
+          target.beginPath();
+          target.moveTo(cl[0], cl[1]);
+          target.lineTo(cl[2], cl[3]);
+          target.stroke();
+        }
+        continue;
+      }
+
+      const ux = seg.dist > 1e-6 ? seg.dx / seg.dist : 1;
+      const uy = seg.dist > 1e-6 ? seg.dy / seg.dist : 0;
+
+      if (seg.t > 1e-4 && seg.t < 1 - 1e-4) {
+        // Straight side of giant capsule -> exact viewport-bounded half-plane polygon
+        const ex = seg.px + ux * seg.segR;
+        const ey = seg.py + uy * seg.segR;
+        const tx = -uy;
+        const ty = ux;
+        target.beginPath();
+        target.moveTo(ex - tx * span, ey - ty * span);
+        target.lineTo(ex + tx * span, ey + ty * span);
+        target.lineTo(ex + tx * span - ux * span, ey + ty * span - uy * span);
+        target.lineTo(ex - tx * span - ux * span, ey - ty * span - uy * span);
+        target.closePath();
+        target.fill();
+      } else {
+        // Round end-cap of giant capsule -> sample only the visible arc chord near the viewport
+        const ang0 = Math.atan2(uy, ux);
+        const halfAng = seg.dist <= vRad
+          ? Math.PI
+          : Math.min(Math.PI, Math.asin(Math.min(1, vRad / seg.dist)) + 0.08);
+        const steps = 24;
+        target.beginPath();
+        let firstX = 0, firstY = 0, lastX = 0, lastY = 0;
+        for (let k = 0; k <= steps; k++) {
+          const a = ang0 - halfAng + (halfAng * 2 * k) / steps;
+          const ax = seg.px + Math.cos(a) * seg.segR;
+          const ay = seg.py + Math.sin(a) * seg.segR;
+          if (k === 0) {
+            firstX = ax; firstY = ay;
+            target.moveTo(ax, ay);
+          } else {
+            target.lineTo(ax, ay);
+          }
+          lastX = ax; lastY = ay;
+        }
+        if (halfAng < Math.PI - 0.01) {
+          target.lineTo(lastX - ux * span, lastY - uy * span);
+          target.lineTo(firstX - ux * span, firstY - uy * span);
+        }
+        target.closePath();
+        target.fill();
+      }
+    }
+
+    if (useOffscreen) {
+      target.restore();
+      ctx.globalAlpha *= finalAlpha;
+      ctx.drawImage(this.strokeCanvas, 0, 0, this.width, this.height);
+    }
+  }
+
+  strokeVariableSegments(ctx, screenPts, screenPress, rawDiamPx, minX = -2048, minY = -2048, maxX = this.width + 2048, maxY = this.height + 2048) {
+    // Batch consecutive visible clipped segments with similar quantized width
     let i = 1;
     const n = screenPress.length;
     while (i < n) {
+      const cl0 = clipSegmentToRect(
+        screenPts[(i - 1) * 2], screenPts[(i - 1) * 2 + 1],
+        screenPts[i * 2], screenPts[i * 2 + 1],
+        minX, minY, maxX, maxY
+      );
+      if (!cl0) { i++; continue; }
       const w = Math.max(0.75, Math.round(rawDiamPx * ((screenPress[i - 1] + screenPress[i]) * 0.5) * 2) / 2);
       ctx.lineWidth = w;
       ctx.beginPath();
-      ctx.moveTo(screenPts[(i - 1) * 2], screenPts[(i - 1) * 2 + 1]);
-      ctx.lineTo(screenPts[i * 2], screenPts[i * 2 + 1]);
+      ctx.moveTo(cl0[0], cl0[1]);
+      ctx.lineTo(cl0[2], cl0[3]);
+      let penX = cl0[2], penY = cl0[3];
       i++;
       while (i < n) {
         const nw = Math.max(0.75, Math.round(rawDiamPx * ((screenPress[i - 1] + screenPress[i]) * 0.5) * 2) / 2);
         if (Math.abs(nw - w) > 0.6) break;
-        ctx.lineTo(screenPts[i * 2], screenPts[i * 2 + 1]);
+        const cl = clipSegmentToRect(
+          screenPts[(i - 1) * 2], screenPts[(i - 1) * 2 + 1],
+          screenPts[i * 2], screenPts[i * 2 + 1],
+          minX, minY, maxX, maxY
+        );
+        if (!cl) {
+          penX = NaN;
+          i++;
+          continue;
+        }
+        if (Math.abs(cl[0] - penX) > 0.01 || Math.abs(cl[1] - penY) > 0.01) {
+          ctx.moveTo(cl[0], cl[1]);
+        }
+        ctx.lineTo(cl[2], cl[3]);
+        penX = cl[2];
+        penY = cl[3];
         i++;
       }
       ctx.stroke();
@@ -569,14 +857,14 @@ export class CanvasRenderer {
     const rgbaCss = `rgba(${col.r},${col.g},${col.b},${finalAlpha})`;
     const nPts = screenPress.length;
 
+    const pad = Math.ceil(rawDiamPx) + 64;
+    const minX = -pad, minY = -pad, maxX = this.width + pad, maxY = this.height + pad;
+
     if (kind === 'dashed') {
       ctx.strokeStyle = rgbaCss;
       ctx.lineWidth = Math.max(0.9, rawDiamPx * (screenPress[0] || 1));
       ctx.setLineDash([Math.max(4, rawDiamPx * 2.2), Math.max(4, rawDiamPx * 1.8)]);
-      ctx.beginPath();
-      ctx.moveTo(screenPts[0], screenPts[1]);
-      for (let i = 2; i < screenPts.length; i += 2) ctx.lineTo(screenPts[i], screenPts[i + 1]);
-      ctx.stroke();
+      this.strokeClippedPolyline(ctx, screenPts, minX, minY, maxX, maxY);
       ctx.setLineDash([]);
       return;
     }
@@ -590,12 +878,9 @@ export class CanvasRenderer {
       sctx.lineJoin = 'round';
       sctx.strokeStyle = rgbCss;
       sctx.shadowColor = rgbCss;
-      sctx.shadowBlur = Math.max(2, rawDiamPx * (kind === 'soft' ? 0.65 : 0.3));
+      sctx.shadowBlur = Math.min(80, Math.max(2, rawDiamPx * (kind === 'soft' ? 0.65 : 0.3)));
       sctx.lineWidth = Math.max(1, rawDiamPx * (kind === 'soft' ? 0.72 : 1.05));
-      sctx.beginPath();
-      sctx.moveTo(screenPts[0], screenPts[1]);
-      for (let i = 2; i < screenPts.length; i += 2) sctx.lineTo(screenPts[i], screenPts[i + 1]);
-      sctx.stroke();
+      this.strokeClippedPolyline(sctx, screenPts, minX, minY, maxX, maxY);
       sctx.restore();
       ctx.globalAlpha *= kind === 'watercolor' ? finalAlpha * 0.62 : finalAlpha;
       ctx.drawImage(this.strokeCanvas, 0, 0, this.width, this.height);
@@ -661,19 +946,31 @@ export class CanvasRenderer {
       }
     };
 
-    stampAt(screenPts[0], screenPts[1], Math.max(1, rawDiamPx * (screenPress[0] || 1)), 0);
-    for (let i = 1; i < nPts; i++) {
-      const x0 = screenPts[(i - 1) * 2], y0 = screenPts[(i - 1) * 2 + 1];
-      const x1 = screenPts[i * 2], y1 = screenPts[i * 2 + 1];
+    if (screenPts[0] >= minX && screenPts[0] <= maxX && screenPts[1] >= minY && screenPts[1] <= maxY) {
+      stampAt(screenPts[0], screenPts[1], Math.max(1, rawDiamPx * (screenPress[0] || 1)), 0);
+    }
+    let totalStamps = 0;
+    const maxStamps = 4000;
+    for (let i = 1; i < nPts && totalStamps < maxStamps; i++) {
+      const cl = clipSegmentToRect(
+        screenPts[(i - 1) * 2], screenPts[(i - 1) * 2 + 1],
+        screenPts[i * 2], screenPts[i * 2 + 1],
+        minX, minY, maxX, maxY
+      );
+      if (!cl) { carry = 0; continue; }
+      const x0 = cl[0], y0 = cl[1], x1 = cl[2], y1 = cl[3];
       const segLen = Math.hypot(x1 - x0, y1 - y0);
       if (segLen < 0.01) continue;
       const angle = Math.atan2(y1 - y0, x1 - x0);
+      const p0 = (screenPress[i - 1] || 1) + ((screenPress[i] || 1) - (screenPress[i - 1] || 1)) * cl[4];
+      const p1 = (screenPress[i - 1] || 1) + ((screenPress[i] || 1) - (screenPress[i - 1] || 1)) * cl[5];
       let d = step - carry;
-      while (d <= segLen) {
+      while (d <= segLen && totalStamps < maxStamps) {
         const t = d / segLen;
-        const p = (screenPress[i - 1] || 1) + ((screenPress[i] || 1) - (screenPress[i - 1] || 1)) * t;
+        const p = p0 + (p1 - p0) * t;
         stampAt(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, Math.max(1, rawDiamPx * p), angle);
         d += step;
+        totalStamps++;
       }
       carry = segLen - (d - step);
     }
@@ -853,12 +1150,14 @@ export class CanvasRenderer {
         canvasToScreen(view, marquee.x1, marquee.y1),
         canvasToScreen(view, marquee.x0, marquee.y1),
       ];
-      ctx.beginPath();
-      ctx.moveTo(corners[0][0], corners[0][1]);
-      for (let i = 1; i < 4; i++) ctx.lineTo(corners[i][0], corners[i][1]);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+      const flat = [
+        corners[0][0], corners[0][1],
+        corners[1][0], corners[1][1],
+        corners[2][0], corners[2][1],
+        corners[3][0], corners[3][1],
+        corners[0][0], corners[0][1],
+      ];
+      this.strokeClippedPolyline(ctx, flat, -64, -64, this.width + 64, this.height + 64);
     }
     ctx.restore();
   }
@@ -869,11 +1168,13 @@ export class CanvasRenderer {
     ctx.strokeStyle = '#e0a24b';
     ctx.lineWidth = 1.4;
     ctx.setLineDash([4, 3]);
-    ctx.beginPath();
-    ctx.moveTo(sc[0][0], sc[0][1]);
-    for (let i = 1; i < 4; i++) ctx.lineTo(sc[i][0], sc[i][1]);
-    ctx.closePath();
-    ctx.stroke();
+    this.strokeClippedPolyline(ctx, [
+      sc[0][0], sc[0][1],
+      sc[1][0], sc[1][1],
+      sc[2][0], sc[2][1],
+      sc[3][0], sc[3][1],
+      sc[0][0], sc[0][1],
+    ], -64, -64, this.width + 64, this.height + 64);
     ctx.setLineDash([]);
 
     // Draw subtle interior cross-grid lines so warp feels like Photoshop Free Distort
@@ -922,11 +1223,14 @@ export class CanvasRenderer {
     ctx.strokeStyle = '#6897cf';
     ctx.lineWidth = 1.2;
     ctx.setLineDash([4, 3]);
-    ctx.beginPath();
-    ctx.moveTo(corners[0][0], corners[0][1]);
-    for (let i = 1; i < 4; i++) ctx.lineTo(corners[i][0], corners[i][1]);
-    ctx.closePath();
-    ctx.stroke();
+    const gizmoFlat = [
+      corners[0][0], corners[0][1],
+      corners[1][0], corners[1][1],
+      corners[2][0], corners[2][1],
+      corners[3][0], corners[3][1],
+      corners[0][0], corners[0][1],
+    ];
+    this.strokeClippedPolyline(ctx, gizmoFlat, -64, -64, this.width + 64, this.height + 64);
     ctx.setLineDash([]);
 
     const topMid = [(corners[0][0] + corners[1][0]) / 2, (corners[0][1] + corners[1][1]) / 2];
@@ -935,13 +1239,17 @@ export class CanvasRenderer {
     const len = Math.hypot(ux, uy) || 1;
     const rotHandle = [topMid[0] + (uy / len) * 24, topMid[1] - (ux / len) * 24];
 
-    ctx.beginPath();
-    ctx.moveTo(topMid[0], topMid[1]);
-    ctx.lineTo(rotHandle[0], rotHandle[1]);
-    ctx.stroke();
+    const rotCl = clipSegmentToRect(topMid[0], topMid[1], rotHandle[0], rotHandle[1], -64, -64, this.width + 64, this.height + 64);
+    if (rotCl) {
+      ctx.beginPath();
+      ctx.moveTo(rotCl[0], rotCl[1]);
+      ctx.lineTo(rotCl[2], rotCl[3]);
+      ctx.stroke();
+    }
 
     const handles = this.getSelectionHandlesScreen(view, b);
     for (const h of handles) {
+      if (h.sx < -24 || h.sx > this.width + 24 || h.sy < -24 || h.sy > this.height + 24) continue;
       ctx.fillStyle = '#ffffff';
       ctx.strokeStyle = '#3b6ea5';
       ctx.lineWidth = 1.4;
