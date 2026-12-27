@@ -47,7 +47,7 @@ export const TOOL_DEFS = {
   },
   battlegrid: {
     id: 'battlegrid',
-    key: 'T',
+    key: 'A',
     titleKey: 'tool_battlegrid',
     group: 'shapes',
     svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="18" height="18"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg>',
@@ -74,7 +74,7 @@ export const TOOL_DEFS = {
   },
   text: {
     id: 'text',
-    key: 'A',
+    key: 'T',
     titleKey: 'tool_text',
     svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>',
   },

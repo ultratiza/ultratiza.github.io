@@ -27,8 +27,8 @@ import {
 } from './shapes.js?v=20261226j';
 import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js?v=20261226d';
-import { t, getShapeLabel } from './i18n.js?v=20261226m';
-import { ToolbarManager } from './toolbar.js?v=20261226f';
+import { t, getShapeLabel } from './i18n.js?v=20261226n';
+import { ToolbarManager } from './toolbar.js?v=20261226n';
 import {
   generateBattleGridPaths,
   drawExportBattleGrid,
@@ -1569,7 +1569,7 @@ class MillitonApp {
             ['S / K', 'Selección rect. / Lazo (capa actual)'],
             ['C', 'Recorte / Snap (todas las capas)'],
             ['U / L / R', 'Formas / Línea / Rectángulo'],
-            ['T / F / H', 'Grilla batalla / Bote pintura / Mano'],
+            ['T / A / F / H', 'Texto / Grilla batalla / Bote pintura / Mano'],
             ['W / Y', 'Regla / Simetría'],
           ],
         },
@@ -1617,7 +1617,8 @@ class MillitonApp {
             ['S / K', 'Rect / Lasso select (active layer)'],
             ['C', 'Crop / Snap (all layers)'],
             ['U / L / R', 'Shapes / Line / Rectangle'],
-            ['T / F / H', 'Battle Grid / Bucket Fill / Pan'],
+            ['T / A / F / H', 'Text / Battle Grid / Bucket Fill / Pan'],
+            ['W / Y', 'Ruler / Symmetry'],
           ],
         },
         {
@@ -1664,7 +1665,8 @@ class MillitonApp {
             ['S / K', 'Seleção ret. / Laço (camada atual)'],
             ['C', 'Recorte / Snap (todas as camadas)'],
             ['U / L / R', 'Formas / Linha / Retângulo'],
-            ['T / F / H', 'Grade batalha / Balde / Mão'],
+            ['T / A / F / H', 'Texto / Grade batalha / Balde / Mão'],
+            ['W / Y', 'Régua / Simetria'],
           ],
         },
         {
@@ -2742,7 +2744,7 @@ class MillitonApp {
       }
     }
 
-    // Text tool (A): open inline text input with font selector at click location
+    // Text tool (T): open inline text input with font selector at click location
     if (this.state.tool === 'text') {
       this._textAnchorCanvas = [cx, cy];
       const ov = document.getElementById('text-tool-overlay');
@@ -4292,10 +4294,10 @@ class MillitonApp {
       } else if (k === 's') this.setTool('select-rect');
       else if (k === 'k') this.setTool('select-lasso');
       else if (k === 'c') this.setTool('select-crop');
-      else if (k === 't') this.setTool('battlegrid');
+      else if (k === 'a') this.setTool('battlegrid');
       else if (k === 'w') this.setTool('ruler');
       else if (k === 'y') this.setTool('symmetry');
-      else if (k === 'a') this.setTool('text');
+      else if (k === 't') this.setTool('text');
       else if (k === 'f') this.setTool('bucket');
       else if (k === 'u') this.setTool('shape');
       else if (k === 'h') this.setTool('pan');
