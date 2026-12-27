@@ -1028,12 +1028,6 @@ class MillitonApp {
       });
     }
 
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && expFsModal && !expFsModal.classList.contains('hidden')) {
-        closeExpFs();
-      }
-    });
-
     document.getElementById('btn-confirm-export-png').addEventListener('click', () => {
       const opts = this.readExportPngOptions();
       pngModal.classList.add('hidden');
