@@ -1,8 +1,8 @@
-// Milliton - Photoshop-style Grouped Flyout Toolbar & Customizer
+// Milliton - Photoshop-style Grouped Flyout Toolbar & Visual Drag-and-Drop Customizer
 
-import { t } from './i18n.js?v=20261227f';
+import { t } from './i18n.js?v=20261227m';
 
-const TOOLBAR_KEY = 'milliton_toolbar_v1';
+const TOOLBAR_KEY = 'milliton_toolbar_v2';
 
 export const TOOL_DEFS = {
   pointer: {
@@ -98,11 +98,6 @@ export const TOOL_DEFS = {
   },
 };
 
-const DEFAULT_CONFIG = {
-  hidden: [],
-  detached: [], // tool IDs pinned as their own standalone button outside their flyout group
-};
-
 const DEFAULT_SLOTS = [
   ['pointer'],
   ['brush'],
@@ -116,6 +111,18 @@ const DEFAULT_SLOTS = [
   ['pan'],
 ];
 
+function cloneDefaultConfig() {
+  return {
+    slots: DEFAULT_SLOTS.map((s) => [...s]),
+    hidden: [],
+  };
+}
+
+function shortToolName(lang, def) {
+  const full = t(lang, def.titleKey) || def.id;
+  return full.replace(/\s*[—–-].*$/, '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+}
+
 export class ToolbarManager {
   constructor(app) {
     this.app = app;
@@ -123,11 +130,8 @@ export class ToolbarManager {
     this.flyout = document.getElementById('tool-flyout');
     this.modal = document.getElementById('toolbar-customize-modal');
     this.config = this.loadConfig();
-    this.activeInSlot = {
-      selection: 'select-rect',
-      shapes: 'shape',
-      guides: 'ruler',
-    };
+    this.activeInSlot = {}; // keyed by slotIndex or slot signature
+    this.expandedFolderIdx = null;
 
     this.bindModal();
     window.addEventListener('pointerdown', (e) => {
@@ -139,9 +143,25 @@ export class ToolbarManager {
   loadConfig() {
     try {
       const saved = JSON.parse(localStorage.getItem(TOOLBAR_KEY) || 'null');
-      if (saved && Array.isArray(saved.hidden) && Array.isArray(saved.detached)) return saved;
+      if (saved && Array.isArray(saved.slots) && Array.isArray(saved.hidden)) {
+        const seen = new Set();
+        const slots = [];
+        for (const s of saved.slots) {
+          if (!Array.isArray(s)) continue;
+          const clean = s.filter((id) => TOOL_DEFS[id] && !seen.has(id));
+          for (const id of clean) seen.add(id);
+          if (clean.length > 0) slots.push(clean);
+        }
+        const hidden = saved.hidden.filter((id) => TOOL_DEFS[id] && !seen.has(id));
+        for (const id of hidden) seen.add(id);
+        // Append any newly added tools not yet in saved config
+        for (const id of Object.keys(TOOL_DEFS)) {
+          if (!seen.has(id)) slots.push([id]);
+        }
+        return { slots, hidden };
+      }
     } catch {}
-    return { hidden: [...DEFAULT_CONFIG.hidden], detached: [...DEFAULT_CONFIG.detached] };
+    return cloneDefaultConfig();
   }
 
   saveConfig() {
@@ -151,28 +171,18 @@ export class ToolbarManager {
   }
 
   getSlots() {
-    const hidden = new Set(this.config.hidden);
-    const detached = new Set(this.config.detached);
-    const slots = [];
-    for (const base of DEFAULT_SLOTS) {
-      const grouped = [];
-      for (const id of base) {
-        if (hidden.has(id)) continue;
-        if (detached.has(id) && base.length > 1) {
-          slots.push([id]);
-        } else {
-          grouped.push(id);
-        }
-      }
-      if (grouped.length > 0) slots.push(grouped);
-    }
-    return slots;
+    return this.config.slots.filter((s) => s.length > 0);
+  }
+
+  getSlotKey(slot) {
+    return slot.join(',');
   }
 
   onToolActivated(toolId) {
-    const def = TOOL_DEFS[toolId];
-    if (def && def.group) {
-      this.activeInSlot[def.group] = toolId;
+    for (const slot of this.getSlots()) {
+      if (slot.includes(toolId)) {
+        this.activeInSlot[this.getSlotKey(slot)] = toolId;
+      }
     }
     this.render();
   }
@@ -214,11 +224,10 @@ export class ToolbarManager {
     const slots = this.getSlots();
     if (idx < 0 || idx >= slots.length) return false;
     const slot = slots[idx];
-    const hasFlyout = slot.length > 1;
-    const groupName = TOOL_DEFS[slot[0]]?.group;
+    const key = this.getSlotKey(slot);
     let targetId = slot[0];
-    if (hasFlyout && groupName && slot.includes(this.activeInSlot[groupName])) {
-      targetId = this.activeInSlot[groupName];
+    if (slot.length > 1 && slot.includes(this.activeInSlot[key])) {
+      targetId = this.activeInSlot[key];
     }
     if (TOOL_DEFS[targetId]) {
       this.app.setTool(targetId);
@@ -235,10 +244,10 @@ export class ToolbarManager {
 
     for (const slot of slots) {
       const hasFlyout = slot.length > 1;
-      const groupName = TOOL_DEFS[slot[0]]?.group;
+      const key = this.getSlotKey(slot);
       let shownId = slot[0];
-      if (hasFlyout && groupName && slot.includes(this.activeInSlot[groupName])) {
-        shownId = this.activeInSlot[groupName];
+      if (hasFlyout && slot.includes(this.activeInSlot[key])) {
+        shownId = this.activeInSlot[key];
       }
       if (slot.includes(this.app.state.tool)) {
         shownId = this.app.state.tool;
@@ -281,7 +290,6 @@ export class ToolbarManager {
 
       btn.addEventListener('click', (e) => {
         if (openedByPress) { openedByPress = false; return; }
-        // Clicking the tiny bottom-right corner triangle opens the flyout directly
         if (hasFlyout) {
           const r = btn.getBoundingClientRect();
           if (e.clientX > r.right - 10 && e.clientY > r.bottom - 10) {
@@ -308,7 +316,8 @@ export class ToolbarManager {
     document.getElementById('btn-close-tb-custom')?.addEventListener('click', () => this.modal.classList.add('hidden'));
     document.getElementById('btn-tb-custom-done')?.addEventListener('click', () => this.modal.classList.add('hidden'));
     document.getElementById('btn-tb-custom-reset')?.addEventListener('click', () => {
-      this.config = { hidden: [], detached: [] };
+      this.config = cloneDefaultConfig();
+      this.expandedFolderIdx = null;
       this.saveConfig();
       this.renderCustomizeList();
       this.render();
@@ -316,64 +325,398 @@ export class ToolbarManager {
   }
 
   openCustomizeModal() {
+    this.expandedFolderIdx = null;
     this.renderCustomizeList();
     this.modal.classList.remove('hidden');
   }
 
+  ungroupFolder(slotIdx) {
+    const slot = this.config.slots[slotIdx];
+    if (!slot || slot.length <= 1) return;
+    const singles = slot.map((id) => [id]);
+    this.config.slots.splice(slotIdx, 1, ...singles);
+    this.expandedFolderIdx = null;
+    this.saveConfig();
+    this.renderCustomizeList();
+    this.render();
+  }
+
+  extractToolFromFolder(slotIdx, toolId) {
+    const slot = this.config.slots[slotIdx];
+    if (!slot) return;
+    const next = slot.filter((id) => id !== toolId);
+    if (next.length === 0) {
+      this.config.slots.splice(slotIdx, 1, [toolId]);
+      this.expandedFolderIdx = null;
+    } else {
+      this.config.slots[slotIdx] = next;
+      this.config.slots.splice(slotIdx + 1, 0, [toolId]);
+      if (next.length <= 1) this.expandedFolderIdx = null;
+    }
+    this.saveConfig();
+    this.renderCustomizeList();
+    this.render();
+  }
+
   renderCustomizeList() {
     const lang = this.app.settings.lang || 'es';
-    const listEl = document.getElementById('tb-custom-list');
-    if (!listEl) return;
-    listEl.innerHTML = '';
+    const rootEl = document.getElementById('tb-custom-list');
+    if (!rootEl) return;
+    rootEl.innerHTML = '';
 
-    for (const def of Object.values(TOOL_DEFS)) {
-      const row = document.createElement('div');
-      row.className = 'tb-custom-row';
-      const isVisible = !this.config.hidden.includes(def.id);
-      const isDetached = this.config.detached.includes(def.id);
+    // Hint bar
+    const hint = document.createElement('div');
+    hint.className = 'tb-custom-hint';
+    hint.textContent = t(lang, 'tb_drag_hint');
+    rootEl.appendChild(hint);
 
-      const left = document.createElement('label');
-      left.className = 'chk';
-      const chkVis = document.createElement('input');
-      chkVis.type = 'checkbox';
-      chkVis.checked = isVisible;
-      chkVis.addEventListener('change', () => {
-        if (chkVis.checked) this.config.hidden = this.config.hidden.filter((x) => x !== def.id);
-        else if (!this.config.hidden.includes(def.id)) this.config.hidden.push(def.id);
-        this.saveConfig();
-        this.render();
-      });
-      left.append(chkVis);
-      const sp = document.createElement('span');
-      sp.textContent = t(lang, def.titleKey);
-      left.append(sp);
+    // Active Toolbar Grid
+    const activeHeading = document.createElement('div');
+    activeHeading.className = 'tb-section-label';
+    activeHeading.textContent = t(lang, 'tb_active_section');
+    rootEl.appendChild(activeHeading);
 
-      row.append(left);
+    const grid = document.createElement('div');
+    grid.className = 'tb-visual-grid';
+    grid.id = 'tb-active-grid';
 
-      if (def.group) {
-        const right = document.createElement('label');
-        right.className = 'chk';
-        right.style.color = 'var(--text-dim)';
-        const chkDet = document.createElement('input');
-        chkDet.type = 'checkbox';
-        chkDet.checked = isDetached;
-        chkDet.addEventListener('change', () => {
-          if (chkDet.checked) {
-            if (!this.config.detached.includes(def.id)) this.config.detached.push(def.id);
-          } else {
-            this.config.detached = this.config.detached.filter((x) => x !== def.id);
-          }
-          this.saveConfig();
-          this.render();
-        });
-        right.append(chkDet);
-        const sp2 = document.createElement('span');
-        sp2.textContent = lang === 'en' ? 'Separate' : lang === 'pt' ? 'Separar' : 'Separar';
-        right.append(sp2);
-        row.append(right);
+    this.config.slots.forEach((slot, slotIdx) => {
+      const isFolder = slot.length > 1;
+      const card = document.createElement('div');
+      card.className = `tb-tile${isFolder ? ' is-folder' : ''}${this.expandedFolderIdx === slotIdx ? ' is-expanded' : ''}`;
+      card.dataset.slotIdx = String(slotIdx);
+
+      // Slot hotkey number (1..9, 0)
+      if (slotIdx < 10) {
+        const num = document.createElement('span');
+        num.className = 'tb-slot-num';
+        num.textContent = slotIdx === 9 ? '0' : String(slotIdx + 1);
+        card.appendChild(num);
       }
 
-      listEl.appendChild(row);
+      if (isFolder) {
+        const mini = document.createElement('div');
+        mini.className = 'tb-folder-icons';
+        for (const id of slot.slice(0, 4)) {
+          const d = TOOL_DEFS[id];
+          if (!d) continue;
+          const ic = document.createElement('span');
+          ic.className = 'tb-mini-ic';
+          ic.innerHTML = d.svg;
+          mini.appendChild(ic);
+        }
+        const badge = document.createElement('span');
+        badge.className = 'tb-folder-count';
+        badge.textContent = String(slot.length);
+        const lbl = document.createElement('span');
+        lbl.className = 'tb-tile-name';
+        lbl.textContent = t(lang, 'tb_folder_label');
+        card.append(badge, mini, lbl);
+        card.title = slot.map((id) => shortToolName(lang, TOOL_DEFS[id])).join(' · ');
+      } else {
+        const def = TOOL_DEFS[slot[0]];
+        const ic = document.createElement('div');
+        ic.className = 'tb-tile-icon';
+        ic.innerHTML = def.svg;
+        const lbl = document.createElement('span');
+        lbl.className = 'tb-tile-name';
+        lbl.textContent = shortToolName(lang, def);
+        const hk = document.createElement('span');
+        hk.className = 'tb-tile-key';
+        hk.textContent = def.key;
+        card.append(hk, ic, lbl);
+        card.title = t(lang, def.titleKey);
+      }
+
+      this.attachTileDrag(card, { kind: 'slot', slotIdx, toolIds: [...slot] }, () => {
+        if (isFolder) {
+          this.expandedFolderIdx = this.expandedFolderIdx === slotIdx ? null : slotIdx;
+          this.renderCustomizeList();
+        }
+      });
+
+      grid.appendChild(card);
+    });
+    rootEl.appendChild(grid);
+
+    // Expanded Folder Drawer (shows tools inside the clicked folder so you can drag them out or ungroup)
+    if (this.expandedFolderIdx != null && this.config.slots[this.expandedFolderIdx]?.length > 1) {
+      const fIdx = this.expandedFolderIdx;
+      const folderTools = this.config.slots[fIdx];
+      const drawer = document.createElement('div');
+      drawer.className = 'tb-folder-drawer';
+
+      const dHead = document.createElement('div');
+      dHead.className = 'tb-folder-drawer-head';
+      const dTitle = document.createElement('span');
+      dTitle.textContent = `${t(lang, 'tb_folder_contents')} (${folderTools.length})`;
+      const btnUngroup = document.createElement('button');
+      btnUngroup.type = 'button';
+      btnUngroup.className = 'flat-btn xs';
+      btnUngroup.textContent = t(lang, 'tb_ungroup_folder');
+      btnUngroup.addEventListener('click', () => this.ungroupFolder(fIdx));
+      dHead.append(dTitle, btnUngroup);
+      drawer.appendChild(dHead);
+
+      const dGrid = document.createElement('div');
+      dGrid.className = 'tb-visual-grid compact';
+      for (const tid of folderTools) {
+        const def = TOOL_DEFS[tid];
+        if (!def) continue;
+        const tile = document.createElement('div');
+        tile.className = 'tb-tile in-folder';
+        tile.innerHTML = `
+          <span class="tb-tile-key">${def.key}</span>
+          <div class="tb-tile-icon">${def.svg}</div>
+          <span class="tb-tile-name">${shortToolName(lang, def)}</span>
+        `;
+        const popBtn = document.createElement('button');
+        popBtn.type = 'button';
+        popBtn.className = 'tb-pop-btn';
+        popBtn.title = t(lang, 'tb_pop_out');
+        popBtn.textContent = '↗';
+        popBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+        popBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.extractToolFromFolder(fIdx, tid);
+        });
+        tile.appendChild(popBtn);
+
+        this.attachTileDrag(tile, { kind: 'folder-item', slotIdx: fIdx, toolId: tid, toolIds: [tid] });
+        dGrid.appendChild(tile);
+      }
+      drawer.appendChild(dGrid);
+      rootEl.appendChild(drawer);
     }
+
+    // Hidden / Extra Tools drop zone
+    const hidHeading = document.createElement('div');
+    hidHeading.className = 'tb-section-label';
+    hidHeading.textContent = t(lang, 'tb_hidden_section');
+    rootEl.appendChild(hidHeading);
+
+    const hiddenZone = document.createElement('div');
+    hiddenZone.className = 'tb-hidden-zone';
+    hiddenZone.id = 'tb-hidden-zone';
+
+    if (this.config.hidden.length === 0) {
+      const empty = document.createElement('span');
+      empty.className = 'tb-hidden-empty';
+      empty.textContent = t(lang, 'tb_hidden_empty');
+      hiddenZone.appendChild(empty);
+    } else {
+      for (const tid of this.config.hidden) {
+        const def = TOOL_DEFS[tid];
+        if (!def) continue;
+        const tile = document.createElement('div');
+        tile.className = 'tb-tile hidden-tile';
+        tile.innerHTML = `
+          <span class="tb-tile-key">${def.key}</span>
+          <div class="tb-tile-icon">${def.svg}</div>
+          <span class="tb-tile-name">${shortToolName(lang, def)}</span>
+        `;
+        this.attachTileDrag(tile, { kind: 'hidden', toolId: tid, toolIds: [tid] }, () => {
+          // Single click restores hidden tool back to toolbar
+          this.config.hidden = this.config.hidden.filter((x) => x !== tid);
+          this.config.slots.push([tid]);
+          this.saveConfig();
+          this.renderCustomizeList();
+          this.render();
+        });
+        hiddenZone.appendChild(tile);
+      }
+    }
+    rootEl.appendChild(hiddenZone);
+  }
+
+  attachTileDrag(el, source, onClick = null) {
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      if (e.target.closest('button')) return;
+      e.preventDefault();
+
+      const startX = e.clientX;
+      const startY = e.clientY;
+      let dragging = false;
+      let ghost = null;
+      let mergeTimer = null;
+      let mergeTargetIdx = null;
+      let mergeReadyIdx = null;
+      let insertIdx = null;
+      let overHidden = false;
+
+      const clearVisualTargets = () => {
+        document.querySelectorAll('#tb-active-grid .tb-tile').forEach((n) => {
+          n.classList.remove('tb-merge-hover', 'tb-merge-ready', 'tb-insert-before', 'tb-insert-after');
+        });
+        document.getElementById('tb-hidden-zone')?.classList.remove('drag-over');
+      };
+
+      const cancelMergeTimer = () => {
+        if (mergeTimer) { clearTimeout(mergeTimer); mergeTimer = null; }
+        mergeTargetIdx = null;
+        mergeReadyIdx = null;
+      };
+
+      const onMove = (ev) => {
+        const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
+        if (!dragging) {
+          if (dist < 6) return;
+          dragging = true;
+          el.classList.add('is-dragging');
+          ghost = el.cloneNode(true);
+          ghost.className = 'tb-tile tb-drag-ghost';
+          ghost.style.width = `${el.offsetWidth}px`;
+          ghost.style.height = `${el.offsetHeight}px`;
+          document.body.appendChild(ghost);
+        }
+
+        ghost.style.left = `${ev.clientX - el.offsetWidth / 2}px`;
+        ghost.style.top = `${ev.clientY - el.offsetHeight / 2}px`;
+
+        clearVisualTargets();
+        overHidden = false;
+        insertIdx = null;
+
+        // Check hidden zone
+        const hidZone = document.getElementById('tb-hidden-zone');
+        if (hidZone) {
+          const hr = hidZone.getBoundingClientRect();
+          if (ev.clientX >= hr.left && ev.clientX <= hr.right && ev.clientY >= hr.top && ev.clientY <= hr.bottom) {
+            cancelMergeTimer();
+            overHidden = true;
+            hidZone.classList.add('drag-over');
+            return;
+          }
+        }
+
+        // Check active toolbar tiles
+        const gridEl = document.getElementById('tb-active-grid');
+        if (!gridEl) return;
+        const tiles = Array.from(gridEl.querySelectorAll('.tb-tile'));
+        let hitTile = null;
+        let hitIdx = -1;
+        for (const tile of tiles) {
+          const r = tile.getBoundingClientRect();
+          if (ev.clientX >= r.left - 4 && ev.clientX <= r.right + 4 && ev.clientY >= r.top - 4 && ev.clientY <= r.bottom + 4) {
+            hitTile = tile;
+            hitIdx = parseInt(tile.dataset.slotIdx, 10);
+            break;
+          }
+        }
+
+        if (hitTile && hitIdx >= 0) {
+          const isSelf = source.kind === 'slot' && source.slotIdx === hitIdx;
+          if (isSelf) {
+            cancelMergeTimer();
+            return;
+          }
+          const r = hitTile.getBoundingClientRect();
+          const relX = (ev.clientX - r.left) / Math.max(1, r.width);
+
+          // Center 56% of tile -> hold to merge into folder!
+          if (relX > 0.22 && relX < 0.78) {
+            if (mergeReadyIdx === hitIdx) {
+              hitTile.classList.add('tb-merge-ready');
+            } else {
+              hitTile.classList.add('tb-merge-hover');
+              if (mergeTargetIdx !== hitIdx) {
+                cancelMergeTimer();
+                mergeTargetIdx = hitIdx;
+                mergeTimer = setTimeout(() => {
+                  mergeReadyIdx = hitIdx;
+                  const targetNode = gridEl.querySelector(`.tb-tile[data-slot-idx="${hitIdx}"]`);
+                  if (targetNode) {
+                    targetNode.classList.remove('tb-merge-hover');
+                    targetNode.classList.add('tb-merge-ready');
+                  }
+                }, 360);
+              }
+            }
+          } else {
+            cancelMergeTimer();
+            if (relX <= 0.22) {
+              hitTile.classList.add('tb-insert-before');
+              insertIdx = hitIdx;
+            } else {
+              hitTile.classList.add('tb-insert-after');
+              insertIdx = hitIdx + 1;
+            }
+          }
+        } else {
+          cancelMergeTimer();
+          // Dropped inside grid empty space -> append to end
+          const gr = gridEl.getBoundingClientRect();
+          if (ev.clientX >= gr.left && ev.clientX <= gr.right && ev.clientY >= gr.top && ev.clientY <= gr.bottom) {
+            insertIdx = this.config.slots.length;
+          }
+        }
+      };
+
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        el.classList.remove('is-dragging');
+        if (ghost) ghost.remove();
+        clearVisualTargets();
+
+        if (!dragging) {
+          cancelMergeTimer();
+          if (onClick) onClick();
+          return;
+        }
+
+        const finalMergeIdx = mergeReadyIdx;
+        cancelMergeTimer();
+
+        const removeSource = () => {
+          if (source.kind === 'slot') {
+            this.config.slots.splice(source.slotIdx, 1);
+          } else if (source.kind === 'folder-item') {
+            const s = this.config.slots[source.slotIdx];
+            if (s) {
+              this.config.slots[source.slotIdx] = s.filter((id) => id !== source.toolId);
+              if (this.config.slots[source.slotIdx].length === 0) {
+                this.config.slots.splice(source.slotIdx, 1);
+              }
+            }
+          } else if (source.kind === 'hidden') {
+            this.config.hidden = this.config.hidden.filter((id) => id !== source.toolId);
+          }
+        };
+
+        if (overHidden) {
+          removeSource();
+          for (const id of source.toolIds) {
+            if (!this.config.hidden.includes(id)) this.config.hidden.push(id);
+          }
+          this.expandedFolderIdx = null;
+        } else if (finalMergeIdx != null && finalMergeIdx >= 0 && finalMergeIdx < this.config.slots.length) {
+          // Merge dragged tool(s) into target folder!
+          const targetSlot = this.config.slots[finalMergeIdx];
+          if (source.kind === 'slot' && source.slotIdx === finalMergeIdx) return;
+          if (source.kind === 'folder-item' && source.slotIdx === finalMergeIdx) return;
+          for (const id of source.toolIds) {
+            if (!targetSlot.includes(id)) targetSlot.push(id);
+          }
+          removeSource();
+          this.expandedFolderIdx = this.config.slots.indexOf(targetSlot);
+        } else if (insertIdx != null) {
+          let targetIdx = insertIdx;
+          if (source.kind === 'slot' && source.slotIdx < targetIdx) targetIdx -= 1;
+          removeSource();
+          targetIdx = Math.max(0, Math.min(this.config.slots.length, targetIdx));
+          this.config.slots.splice(targetIdx, 0, [...source.toolIds]);
+          this.expandedFolderIdx = null;
+        }
+
+        this.saveConfig();
+        this.renderCustomizeList();
+        this.render();
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    });
   }
 }

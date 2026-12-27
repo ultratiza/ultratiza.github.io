@@ -27,8 +27,8 @@ import {
 } from './shapes.js?v=20261226j';
 import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js?v=20261227c';
-import { t, getShapeLabel } from './i18n.js?v=20261227k';
-import { ToolbarManager } from './toolbar.js?v=20261227h';
+import { t, getShapeLabel } from './i18n.js?v=20261227m';
+import { ToolbarManager } from './toolbar.js?v=20261227m';
 import {
   generateBattleGridPaths,
   drawExportBattleGrid,
