@@ -279,9 +279,11 @@ export class CanvasRenderer {
       }
     }
 
-    // 7. Brush cursor ring (also anchored during Shift brush/shape sizing)
+    // 7. Brush cursor ring (also anchored during Shift sizing or Alt opacity)
     if (state.isShiftSizing && state.shiftAnchorPos) {
-      this.drawBrushCursor(ctx, state, state.shiftAnchorPos, true);
+      this.drawBrushCursor(ctx, state, state.shiftAnchorPos, 'size');
+    } else if (state.isAltOpacity && state.altAnchorPos) {
+      this.drawBrushCursor(ctx, state, state.altAnchorPos, 'opacity');
     } else if (state.cursorScreenPos && (state.tool === 'brush' || state.tool === 'eraser')) {
       this.drawBrushCursor(ctx, state, state.cursorScreenPos, false);
     }
@@ -865,26 +867,39 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
-  drawBrushCursor(ctx, state, pos, showSizeLabel = false) {
+  drawBrushCursor(ctx, state, pos, labelMode = false) {
     const [sx, sy] = pos;
     const r = Math.max(2, state.tool === 'eraser' ? state.eraserSize : state.brushSize);
+    const ringR = labelMode === 'opacity' ? Math.max(10, r) : r;
     ctx.save();
+
+    if (labelMode === 'opacity') {
+      ctx.globalAlpha = state.opacity ?? 1;
+      ctx.fillStyle = state.color || '#ffffff';
+      ctx.beginPath();
+      ctx.arc(sx, sy, ringR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
     ctx.strokeStyle = state.tool === 'eraser' ? '#c95858' : 'rgba(255,255,255,0.9)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    ctx.arc(sx, sy, ringR, 0, Math.PI * 2);
     ctx.stroke();
     ctx.strokeStyle = 'rgba(0,0,0,0.65)';
     ctx.beginPath();
-    ctx.arc(sx, sy, r + 1, 0, Math.PI * 2);
+    ctx.arc(sx, sy, ringR + 1, 0, Math.PI * 2);
     ctx.stroke();
 
-    if (showSizeLabel) {
-      const label = `${Math.round(r)} px`;
+    if (labelMode) {
+      const label = labelMode === 'opacity'
+        ? `${Math.round((state.opacity ?? 1) * 100)}%`
+        : `${Math.round(r)} px`;
       ctx.font = '11px Segoe UI, sans-serif';
       const tw = ctx.measureText(label).width;
       const lx = sx - tw / 2;
-      const ly = sy + r + 15;
+      const ly = sy + ringR + 15;
       ctx.fillStyle = 'rgba(28,28,28,0.85)';
       ctx.fillRect(lx - 4, ly - 11, tw + 8, 15);
       ctx.fillStyle = '#e5e5e5';

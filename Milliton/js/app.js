@@ -13,7 +13,7 @@ import {
   screenToCanvas,
   getStrokeBounds,
   getImageLayerBounds,
-} from './renderer.js?v=20261226o';
+} from './renderer.js?v=20261227i';
 import {
   getAllShapes,
   findShapeById,
@@ -412,6 +412,9 @@ class MillitonApp {
     this.isShiftBrushSizing = false;
     this.shiftSizeOriginX = 0;
     this.shiftSizeStart = 8;
+    this.isAltOpacitySizing = false;
+    this.altOpacityOriginX = 0;
+    this.altOpacityStart = 1.0;
     this.peekOutSavedView = null;
     this.pointerMode = null; // 'pan' | 'rotate' | 'drag-zoom' | 'draw' | 'shape' | 'marquee' | 'transform'
     this.dragOriginScreen = null;
@@ -2361,7 +2364,7 @@ class MillitonApp {
           items: [
             ['Shift + Mover mouse', 'Tamaño de pincel/forma (anclado)'],
             ['[ / ]', 'Reducir / aumentar tamaño'],
-            ['1 – 9, 0', 'Opacidad 10% – 100%'],
+            ['Alt + Mover mouse', 'Opacidad de pincel/herramienta (anclado)'],
             ['Ctrl (al arrastrar)', 'Bloquear proporción / 15°'],
             ['Rueda (al arrastrar forma)', 'Rotar forma ±15° en vivo'],
             ['Enter / Doble click', 'Cerrar polígono libre'],
@@ -2411,7 +2414,7 @@ class MillitonApp {
           items: [
             ['Shift + Move mouse', 'Resize brush/shape (anchored)'],
             ['[ / ]', 'Decrease / increase size'],
-            ['1 – 9, 0', 'Opacity 10% – 100%'],
+            ['Alt + Move mouse', 'Adjust brush/tool opacity (anchored)'],
             ['Ctrl (while dragging)', 'Lock aspect ratio / 15°'],
             ['Wheel (dragging shape)', 'Rotate shape ±15° live'],
             ['Enter / Double-click', 'Finish free polygon'],
@@ -2461,7 +2464,7 @@ class MillitonApp {
           items: [
             ['Shift + Mover mouse', 'Tamanho do pincel/forma (ancorado)'],
             ['[ / ]', 'Diminuir / aumentar tamanho'],
-            ['1 – 9, 0', 'Opacidade 10% – 100%'],
+            ['Alt + Mover mouse', 'Opacidade do pincel/ferramenta (ancorado)'],
             ['Ctrl (ao arrastar)', 'Travar proporção / 15°'],
             ['Roda (arrastando forma)', 'Girar forma ±15° ao vivo'],
             ['Enter / Clique duplo', 'Fechar polígono livre'],
@@ -3539,6 +3542,11 @@ class MillitonApp {
           return;
         }
         if (e.altKey) {
+          if (this.isAltOpacitySizing) {
+            this.isAltOpacitySizing = false;
+            this.state.isAltOpacity = false;
+            this.state.altAnchorPos = null;
+          }
           this.state.view.angle += (e.deltaY > 0 ? 1 : -1) * (Math.PI / 36);
           this.updateViewStatus();
           this.requestRender(true);
@@ -3601,8 +3609,13 @@ class MillitonApp {
       return;
     }
 
-    // Alt + Drag -> Rotate Canvas (Milton Action_TRANSFORM)
+    // Alt + Drag -> Rotate Canvas (Milton Action_TRANSFORM); cancel Alt opacity sizing if user clicks to rotate
     if (e.altKey) {
+      if (this.isAltOpacitySizing) {
+        this.isAltOpacitySizing = false;
+        this.state.isAltOpacity = false;
+        this.state.altAnchorPos = null;
+      }
       this.pointerMode = 'rotate';
       this.dragOriginScreen = [sx, sy];
       this.rotateStartAngle = this.state.view.angle;
@@ -3900,6 +3913,16 @@ class MillitonApp {
       const nextSize = Math.max(1, Math.min(150, Math.round(this.shiftSizeStart + dx * 0.35)));
       if (this.state.tool === 'eraser') this.state.eraserSize = nextSize;
       else this.state.brushSize = nextSize;
+      this.syncQuickSliders();
+      this.requestRender(false);
+      return;
+    }
+
+    // Alt + mouse move: adjust opacity smoothly at anchored cursor
+    if (this.isAltOpacitySizing) {
+      const dx = sx - this.altOpacityOriginX;
+      const nextOp = Math.max(0.05, Math.min(1.0, Math.round((this.altOpacityStart + dx * 0.0045) * 100) / 100));
+      this.state.opacity = nextOp;
       this.syncQuickSliders();
       this.requestRender(false);
       return;
@@ -5351,7 +5374,29 @@ class MillitonApp {
       }
       const ctrl = e.ctrlKey || e.metaKey;
 
-      // Milton: Hold Shift + move mouse to resize brush/eraser/shape/battlegrid stroke width, anchored in place
+      // Hold Alt + move mouse -> adjust opacity live, anchored in place (same feel as Shift for size)
+      if (
+        e.key === 'Alt' &&
+        !e.repeat &&
+        !this.pointerMode &&
+        !this.isAltOpacitySizing &&
+        ['brush', 'eraser', 'shape', 'battlegrid', 'ruler', 'symmetry', 'text', 'bucket'].includes(this.state.tool)
+      ) {
+        e.preventDefault();
+        const anchor = this.state.cursorScreenPos
+          ? [...this.state.cursorScreenPos]
+          : [this.renderer.width / 2, this.renderer.height / 2];
+        this.isAltOpacitySizing = true;
+        this.state.isAltOpacity = true;
+        this.state.altAnchorPos = anchor;
+        this.altOpacityOriginX = anchor[0];
+        this.altOpacityStart = this.state.opacity;
+        this.canvasEl.style.cursor = 'none';
+        this.requestRender(false);
+        return;
+      }
+
+      // Milton: Hold Shift + move mouse to resize brush/eraser/shape/battlegrid/ruler/symmetry stroke width, anchored in place
       if (
         e.key === 'Shift' &&
         !e.repeat &&
@@ -5359,7 +5404,9 @@ class MillitonApp {
         (this.state.tool === 'brush' ||
           this.state.tool === 'eraser' ||
           this.state.tool === 'shape' ||
-          this.state.tool === 'battlegrid')
+          this.state.tool === 'battlegrid' ||
+          this.state.tool === 'ruler' ||
+          this.state.tool === 'symmetry')
       ) {
         const anchor = this.state.cursorScreenPos
           ? [...this.state.cursorScreenPos]
@@ -5517,6 +5564,13 @@ class MillitonApp {
         this.isShiftBrushSizing = false;
         this.state.isShiftSizing = false;
         this.state.shiftAnchorPos = null;
+        this.setTool(this.state.tool);
+        this.requestRender(false);
+      }
+      if (e.key === 'Alt' && this.isAltOpacitySizing) {
+        this.isAltOpacitySizing = false;
+        this.state.isAltOpacity = false;
+        this.state.altAnchorPos = null;
         this.setTool(this.state.tool);
         this.requestRender(false);
       }
@@ -5985,6 +6039,10 @@ class MillitonApp {
     const btnCancel = document.getElementById('btn-snap-cancel');
     if (!overlay || !snapCanvas) return;
 
+    const appEl = document.getElementById('app');
+    const wasHudHidden = appEl?.classList.contains('hud-hidden');
+    appEl?.classList.add('hud-hidden');
+
     modal.classList.add('hidden');
     overlay.classList.remove('hidden');
     snapCanvas.width = window.innerWidth;
@@ -6085,6 +6143,7 @@ class MillitonApp {
 
     const cleanup = () => {
       overlay.classList.add('hidden');
+      if (!wasHudHidden) appEl?.classList.remove('hud-hidden');
       overlay.removeEventListener('pointerdown', onDown);
       overlay.removeEventListener('wheel', onSnapWheel);
       btnConfirm?.removeEventListener('click', confirmSnap);
@@ -6127,8 +6186,11 @@ class MillitonApp {
     };
 
     const onSnapWheel = (e) => {
-      this.onWheel(e);
-      requestAnimationFrame(drawOverlay);
+      e.preventDefault();
+      const [sx, sy] = this.getScreenPos(e);
+      const factor = e.deltaY > 0 ? 1.14 : 1 / 1.14;
+      this.zoomAtScreenPoint(sx, sy, factor);
+      drawOverlay();
     };
 
     const onKey = (e) => {
