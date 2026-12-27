@@ -55,7 +55,7 @@ const PALETTE_KEY = 'milliton_palette_v1';
 const VIEW_STATE_KEY = 'milliton_last_view_v1';
 const IDB_NAME = 'milliton_storage_v1';
 const IDB_STORE = 'kv';
-const MAX_PERSISTED_HISTORY = 10;
+const MAX_PERSISTED_HISTORY = 25;
 
 const DEFAULT_PALETTE = [
   '#111827', '#4b5563', '#9ca3af', '#ffffff',
@@ -409,7 +409,7 @@ class MillitonApp {
     this.autoSaveWorker = null;
     this._autoSaveToken = 0;
     try {
-      this.autoSaveWorker = new Worker(new URL('./autosave-worker.js?v=20261227o', import.meta.url), { type: 'module' });
+      this.autoSaveWorker = new Worker(new URL('./autosave-worker.js?v=20261227r', import.meta.url), { type: 'module' });
     } catch {
       this.autoSaveWorker = null;
     }
@@ -522,7 +522,7 @@ class MillitonApp {
       } else {
         this.saveTempStateToIdb();
       }
-    }, 3500);
+    }, 1200);
   }
 
   saveTempStateToIdb() {
@@ -561,7 +561,7 @@ class MillitonApp {
         gridColumns: 4,
       };
 
-      // Offload .mlt serialization + IndexedDB write to background Web Worker -> 0 UI blocking!
+      // Offload .mlt serialization + deduplicated Undo/Redo + IndexedDB write to background Web Worker -> 0 UI blocking!
       if (this.autoSaveWorker) {
         this._autoSaveToken += 1;
         this.autoSaveWorker.postMessage({
@@ -571,6 +571,8 @@ class MillitonApp {
           name: this.docName,
           nativeFilePath: this.nativeFilePath || null,
           saveImages,
+          undoSnaps: this.undoStack.slice(-MAX_PERSISTED_HISTORY),
+          redoSnaps: this.redoStack.slice(-MAX_PERSISTED_HISTORY),
         });
         return;
       }
@@ -638,8 +640,27 @@ class MillitonApp {
         if (rec.handle) {
           this.fileHandle = rec.handle;
         }
-        if (Array.isArray(rec.undoStack)) this.undoStack = rec.undoStack;
-        if (Array.isArray(rec.redoStack)) this.redoStack = rec.redoStack;
+        if (rec.historyBundle && Array.isArray(rec.historyBundle.strokePool)) {
+          const pool = rec.historyBundle.strokePool;
+          const unpackSnap = (snap) => ({
+            ...snap,
+            layers: (snap.layers || []).map((l) => {
+              if (l.type === 'vector' && Array.isArray(l.strokeRefs)) {
+                const { strokeRefs, ...rest } = l;
+                return {
+                  ...rest,
+                  strokes: strokeRefs.map((idx) => pool[idx]).filter(Boolean),
+                };
+              }
+              return l;
+            }),
+          });
+          this.undoStack = (rec.historyBundle.undoPacked || []).map(unpackSnap);
+          this.redoStack = (rec.historyBundle.redoPacked || []).map(unpackSnap);
+        } else {
+          if (Array.isArray(rec.undoStack)) this.undoStack = rec.undoStack;
+          if (Array.isArray(rec.redoStack)) this.redoStack = rec.redoStack;
+        }
         this.setStatus(`Restored: ${this.docName}`);
       } catch (err) {
         console.warn('No se pudo restaurar último lienzo:', err);
