@@ -6,14 +6,14 @@ import {
   MILTON_DEFAULT_SCALE,
   StrokeFlag,
   LayerFlags,
-} from './mlt-format.js';
+} from './mlt-format.js?v=20261226o';
 import {
   CanvasRenderer,
   canvasToScreen,
   screenToCanvas,
   getStrokeBounds,
   getImageLayerBounds,
-} from './renderer.js?v=20261226j';
+} from './renderer.js?v=20261226o';
 import {
   getAllShapes,
   findShapeById,
@@ -27,7 +27,7 @@ import {
 } from './shapes.js?v=20261226j';
 import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js?v=20261226d';
-import { t, getShapeLabel } from './i18n.js?v=20261226n';
+import { t, getShapeLabel } from './i18n.js?v=20261226o';
 import { ToolbarManager } from './toolbar.js?v=20261226n';
 import {
   generateBattleGridPaths,
@@ -992,13 +992,22 @@ class MillitonApp {
     const textSizeInput = document.getElementById('text-tool-size');
     const textBoldBtn = document.getElementById('text-tool-bold');
     const textItalicBtn = document.getElementById('text-tool-italic');
+    const textNewLayerChk = document.getElementById('text-tool-new-layer');
 
     this._textPrefs = {
       font: textFontSel?.value || 'Arial, Helvetica, sans-serif',
       customFont: '',
       bold: false,
       italic: false,
+      newLayer: textNewLayerChk ? textNewLayerChk.checked : true,
     };
+
+    if (textNewLayerChk) {
+      textNewLayerChk.addEventListener('change', () => {
+        this._textPrefs.newLayer = textNewLayerChk.checked;
+        textInput.focus();
+      });
+    }
 
     const getResolvedFontFamily = () => {
       const val = textFontSel.value;
@@ -1123,12 +1132,37 @@ class MillitonApp {
       if (!val || !val.trim() || !this._textAnchorCanvas) return;
       const fontPx = Math.max(8, Math.min(400, parseInt(textSizeInput.value, 10) || 36));
       const fontFamily = getResolvedFontFamily();
+      const createNewLayer = textNewLayerChk ? textNewLayerChk.checked : this._textPrefs.newLayer;
+      const cleanSnippet = val.trim().replace(/\s+/g, ' ').slice(0, 18);
 
       if (fontFamily === '__vector__') {
         const paths = generateVectorTextPaths(val, this._textAnchorCanvas[0], this._textAnchorCanvas[1], fontPx * this.state.view.scale);
         if (paths.length === 0) return;
-        const layer = this.ensureActiveVectorLayer();
-        this.pushHistory();
+        let layer;
+        if (createNewLayer) {
+          this.pushHistory();
+          const id = this.nextLayerId++;
+          const active = this.getActiveLayer();
+          const parentId = active && active.type === 'group' ? active.id : (active?.parentId ?? null);
+          layer = {
+            id,
+            type: 'vector',
+            name: `Text: ${cleanSnippet}`,
+            visible: true,
+            flags: LayerFlags.VISIBLE,
+            alpha: 1.0,
+            locked: false,
+            parentId,
+            strokes: [],
+            effects: [],
+          };
+          this.state.layers.push(layer);
+          this.state.activeLayerId = id;
+          this.state.selectedLayerIds = new Set([id]);
+        } else {
+          layer = this.ensureActiveVectorLayer();
+          this.pushHistory();
+        }
         const rgb = hexToRgb01(this.state.color);
         const a = this.state.opacity;
         const strokeRad = Math.max(1, Math.round(Math.max(1.2, this.state.brushSize * 0.45) * this.state.view.scale));
@@ -1156,6 +1190,7 @@ class MillitonApp {
         this.pushRecentColor(this.state.color);
         this.state.selection = { strokeIds: createdIds, imageLayerIds: new Set(), bounds: null };
         this.recomputeSelectionBounds();
+        this.renderLayersList();
         this.requestRender(true);
         return;
       }
@@ -1179,8 +1214,21 @@ class MillitonApp {
         const cw = rendered.cssWidth * scale;
         const ch = rendered.cssHeight * scale;
         const active = this.getActiveLayer();
-        const parentId = active && active.type === 'group' ? active.id : (active?.parentId ?? null);
-        const cleanSnippet = val.trim().replace(/\s+/g, ' ').slice(0, 18);
+
+        let parentId = active && active.type === 'group' ? active.id : (active?.parentId ?? null);
+        let attachedLayerId = null;
+        if (!createNewLayer) {
+          let target = active;
+          if (!target || target.type === 'group' || this.isLayerEffectivelyLocked(target)) {
+            target = this.ensureActiveVectorLayer();
+          }
+          if (target.attachedLayerId != null) {
+            target = this.getLayerById(target.attachedLayerId) || target;
+          }
+          attachedLayerId = target.id;
+          parentId = target.parentId ?? null;
+        }
+
         const layer = {
           id,
           type: 'image',
@@ -1189,6 +1237,7 @@ class MillitonApp {
           alpha: this.state.opacity,
           locked: false,
           parentId,
+          attachedLayerId,
           x: anchor[0],
           y: anchor[1] - ch * 0.5,
           width: cw,
@@ -1200,8 +1249,10 @@ class MillitonApp {
           _img: img,
         };
         this.state.layers.push(layer);
-        this.state.activeLayerId = id;
-        this.state.selectedLayerIds = new Set([id]);
+        if (createNewLayer) {
+          this.state.activeLayerId = id;
+          this.state.selectedLayerIds = new Set([id]);
+        }
         this.pushRecentColor(this.state.color);
         this.state.selection = {
           strokeIds: new Set(),
@@ -1894,6 +1945,10 @@ class MillitonApp {
 
   isLayerEffectivelyVisible(layer) {
     if (!layer || !layer.visible) return false;
+    if (layer.attachedLayerId != null) {
+      const owner = this.getLayerById(layer.attachedLayerId);
+      if (!owner || !this.isLayerEffectivelyVisible(owner)) return false;
+    }
     let cur = layer.parentId != null ? this.getLayerById(layer.parentId) : null;
     let guard = 0;
     while (cur && guard++ < 12) {
@@ -1906,6 +1961,10 @@ class MillitonApp {
   isLayerEffectivelyLocked(layer) {
     if (!layer) return true;
     if (layer.locked) return true;
+    if (layer.attachedLayerId != null) {
+      const owner = this.getLayerById(layer.attachedLayerId);
+      if (owner && this.isLayerEffectivelyLocked(owner)) return true;
+    }
     let cur = layer.parentId != null ? this.getLayerById(layer.parentId) : null;
     let guard = 0;
     while (cur && guard++ < 12) {
@@ -1937,6 +1996,9 @@ class MillitonApp {
         }
       } else {
         out.add(l.id);
+        for (const att of this.state.layers) {
+          if (att.attachedLayerId === l.id) out.add(att.id);
+        }
       }
     };
     for (const id of idSet) visit(id);
@@ -2162,11 +2224,33 @@ class MillitonApp {
     });
   }
 
+  syncAttachedLayersOrder() {
+    const attached = this.state.layers.filter((l) => l.attachedLayerId != null);
+    if (attached.length === 0) return;
+    const byOwner = new Map();
+    for (const a of attached) {
+      if (!byOwner.has(a.attachedLayerId)) byOwner.set(a.attachedLayerId, []);
+      byOwner.get(a.attachedLayerId).push(a);
+    }
+    const base = this.state.layers.filter((l) => l.attachedLayerId == null);
+    const ordered = [];
+    for (const l of base) {
+      ordered.push(l);
+      const list = byOwner.get(l.id);
+      if (list) {
+        for (const a of list) ordered.push(a);
+        byOwner.delete(l.id);
+      }
+    }
+    this.state.layers = ordered;
+  }
+
   getDisplayOrderedLayers() {
     // Hierarchical top-to-bottom ordering: top-level items (reversed) with children indented right underneath their group
     const out = [];
     const byParent = new Map();
     for (const l of this.state.layers) {
+      if (l.attachedLayerId != null) continue;
       const pid = l.parentId != null && this.getLayerById(l.parentId) ? l.parentId : null;
       if (!byParent.has(pid)) byParent.set(pid, []);
       byParent.get(pid).push(l);
@@ -2186,6 +2270,7 @@ class MillitonApp {
   }
 
   renderLayersList() {
+    this.syncAttachedLayersOrder();
     const list = document.getElementById('layers-list');
     const displayRows = this.getDisplayOrderedLayers();
     list.innerHTML = '';
@@ -2330,15 +2415,24 @@ class MillitonApp {
         this.renderLayersList();
       });
 
+      let nextTopIdx = -1;
+      for (let k = idx + 1; k < this.state.layers.length; k++) {
+        if (this.state.layers[k].attachedLayerId == null) { nextTopIdx = k; break; }
+      }
+      let prevTopIdx = -1;
+      for (let k = idx - 1; k >= 0; k--) {
+        if (this.state.layers[k].attachedLayerId == null) { prevTopIdx = k; break; }
+      }
+
       const upBtn = document.createElement('button');
       upBtn.className = 'icon-btn';
       upBtn.innerHTML = SVG_ICONS.up;
       upBtn.title = 'Subir';
-      upBtn.disabled = idx === this.state.layers.length - 1;
+      upBtn.disabled = nextTopIdx < 0;
       upBtn.addEventListener('click', () => {
-        if (idx < this.state.layers.length - 1) {
+        if (nextTopIdx >= 0) {
           this.pushHistory();
-          [this.state.layers[idx], this.state.layers[idx + 1]] = [this.state.layers[idx + 1], this.state.layers[idx]];
+          [this.state.layers[idx], this.state.layers[nextTopIdx]] = [this.state.layers[nextTopIdx], this.state.layers[idx]];
           this.renderLayersList();
           this.requestRender(true);
         }
@@ -2348,11 +2442,11 @@ class MillitonApp {
       downBtn.className = 'icon-btn';
       downBtn.innerHTML = SVG_ICONS.down;
       downBtn.title = 'Bajar';
-      downBtn.disabled = idx === 0;
+      downBtn.disabled = prevTopIdx < 0;
       downBtn.addEventListener('click', () => {
-        if (idx > 0) {
+        if (prevTopIdx >= 0) {
           this.pushHistory();
-          [this.state.layers[idx], this.state.layers[idx - 1]] = [this.state.layers[idx - 1], this.state.layers[idx]];
+          [this.state.layers[idx], this.state.layers[prevTopIdx]] = [this.state.layers[prevTopIdx], this.state.layers[idx]];
           this.renderLayersList();
           this.requestRender(true);
         }
@@ -2363,7 +2457,7 @@ class MillitonApp {
       delBtn.innerHTML = SVG_ICONS.close;
       delBtn.title = 'Eliminar';
       delBtn.addEventListener('click', () => {
-        const nonGroups = this.state.layers.filter((x) => x.type !== 'group');
+        const nonGroups = this.state.layers.filter((x) => x.type !== 'group' && x.attachedLayerId == null);
         if (layer.type !== 'group' && nonGroups.length <= 1) {
           alert('Debe existir al menos una capa.');
           return;
@@ -2374,16 +2468,24 @@ class MillitonApp {
             if (child.parentId === layer.id) child.parentId = layer.parentId ?? null;
           }
         }
-        this.state.layers.splice(idx, 1);
+        const removedIds = new Set([layer.id]);
+        for (const l of this.state.layers) {
+          if (l.attachedLayerId === layer.id) removedIds.add(l.id);
+        }
+        this.state.layers = this.state.layers.filter((l) => !removedIds.has(l.id));
         this.state.selectedLayerIds.delete(layer.id);
         if (this.state.activeLayerId === layer.id) {
-          const next = this.state.layers[Math.max(0, idx - 1)];
+          const visibleLayers = this.state.layers.filter((l) => l.attachedLayerId == null);
+          const next = visibleLayers[Math.max(0, visibleLayers.length - 1)];
           this.state.activeLayerId = next ? next.id : 1;
           if (next) this.state.selectedLayerIds.add(next.id);
         }
-        if (this.state.selection?.imageLayerIds?.has(layer.id)) {
-          this.state.selection.imageLayerIds.delete(layer.id);
-          this.recomputeSelectionBounds();
+        if (this.state.selection?.imageLayerIds) {
+          let changed = false;
+          for (const rid of removedIds) {
+            if (this.state.selection.imageLayerIds.delete(rid)) changed = true;
+          }
+          if (changed) this.recomputeSelectionBounds();
         }
         this.renderLayersList();
         this.requestRender(true);

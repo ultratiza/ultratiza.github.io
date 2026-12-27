@@ -141,6 +141,13 @@ html, body {
   color: #ffffff;
 }
 
+.text-new-layer-chk {
+  font-size: 11px;
+  color: var(--text-dim);
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
 /* SLIM TOP MENU BAR */
 .menubar {
   position: fixed;

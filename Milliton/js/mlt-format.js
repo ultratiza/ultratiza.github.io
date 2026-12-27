@@ -629,6 +629,7 @@ export function buildMillitonExtension(layers) {
       alpha: l.alpha,
       locked: !!l.locked,
       parentId: l.parentId ?? null,
+      attachedLayerId: l.attachedLayerId ?? null,
       x: l.x,
       y: l.y,
       width: l.width,

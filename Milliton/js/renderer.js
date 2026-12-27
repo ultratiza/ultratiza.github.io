@@ -189,11 +189,18 @@ export class CanvasRenderer {
 
     const visBounds = this.getVisibleCanvasBounds(view);
 
-    // Build map for group inheritance (visibility & alpha)
+    // Build map for group & attached-layer inheritance (visibility & alpha)
     const byId = new Map(layers.map((l) => [l.id, l]));
     const getEffective = (layer) => {
       let vis = layer.visible !== false;
       let alpha = layer.alpha ?? 1;
+      if (layer.attachedLayerId != null) {
+        const owner = byId.get(layer.attachedLayerId);
+        if (!owner) return { vis: false, alpha: 0 };
+        const ownerEff = getEffective(owner);
+        if (!ownerEff.vis) return { vis: false, alpha: 0 };
+        return { vis, alpha: alpha * ownerEff.alpha };
+      }
       let cur = layer.parentId != null ? byId.get(layer.parentId) : null;
       let guard = 0;
       while (cur && guard++ < 16) {

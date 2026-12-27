@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Milliton</title>
-  <link rel="stylesheet" href="styles.css?v=20261226k" />
+  <link rel="stylesheet" href="styles.css?v=20261226o" />
 </head>
 <body>
   <div id="app">
@@ -35,6 +35,10 @@
           <input id="text-tool-size" type="number" min="8" max="400" value="36" class="num-input xs" title="Font size (px)" />
           <button id="text-tool-bold" type="button" class="flat-btn xs" title="Bold"><b>B</b></button>
           <button id="text-tool-italic" type="button" class="flat-btn xs" title="Italic"><i>I</i></button>
+          <label class="chk text-new-layer-chk" data-i18n-title="text_new_layer_tip" title="Create text on a new layer (unchecked = paste on selected layer)">
+            <input id="text-tool-new-layer" type="checkbox" checked />
+            <span data-i18n="text_new_layer">New layer</span>
+          </label>
           <button id="text-tool-ok" type="button" class="flat-btn primary sm">OK</button>
           <button id="text-tool-cancel" type="button" class="flat-btn xs" title="Cancel (Esc)">&times;</button>
         </div>
@@ -647,6 +651,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=20261226n"></script>
+  <script type="module" src="js/app.js?v=20261226o"></script>
 </body>
 </html>
