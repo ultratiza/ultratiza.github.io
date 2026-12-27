@@ -712,7 +712,7 @@ export class CanvasRenderer {
         penX = NaN;
         continue;
       }
-      if (Math.abs(cl[0] - penX) > 0.01 || Math.abs(cl[1] - penY) > 0.01) {
+      if (Number.isNaN(penX) || Math.abs(cl[0] - penX) > 0.01 || Math.abs(cl[1] - penY) > 0.01) {
         ctx.moveTo(cl[0], cl[1]);
       }
       ctx.lineTo(cl[2], cl[3]);
@@ -873,7 +873,7 @@ export class CanvasRenderer {
           i++;
           continue;
         }
-        if (Math.abs(cl[0] - penX) > 0.01 || Math.abs(cl[1] - penY) > 0.01) {
+        if (Number.isNaN(penX) || Math.abs(cl[0] - penX) > 0.01 || Math.abs(cl[1] - penY) > 0.01) {
           ctx.moveTo(cl[0], cl[1]);
         }
         ctx.lineTo(cl[2], cl[3]);

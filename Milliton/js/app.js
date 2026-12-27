@@ -13,7 +13,7 @@ import {
   screenToCanvas,
   getStrokeBounds,
   getImageLayerBounds,
-} from './renderer.js?v=20261227ab';
+} from './renderer.js?v=20261227ac';
 import {
   getAllShapes,
   findShapeById,
