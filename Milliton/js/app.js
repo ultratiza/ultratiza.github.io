@@ -4333,29 +4333,48 @@ class MillitonApp {
 
     if (e.button !== 0) return;
 
-    // Pointer tool (V): grab transform handles, drag inside selection to move, or click (without dragging) to pick/cycle overlapping layers!
+    // Pointer tool (V): if selection exists -> transform handles or drag inside to move (click to cycle);
+    // otherwise (no selection or clicked outside) -> drag pans the canvas, click picks/selects layer!
     if (this.state.tool === 'pointer') {
       if (this.state.selection && this.state.selection.bounds) {
-        if (!this.state.selection.distortQuad) {
+        if (this.state.selection.distortQuad) {
+          const dHandles = this.renderer.getDistortHandlesScreen(this.state.view, this.state.selection.distortQuad);
+          const hitD = dHandles.find((h) => Math.hypot(h.sx - sx, h.sy - sy) <= 11);
+          if (hitD) {
+            this.beginDistortCorner(hitD.index, cx, cy);
+            return;
+          }
+          if (pointInPolygon(cx, cy, this.state.selection.distortQuad)) {
+            this.pointerMode = 'pointer-pending';
+            this._pointerPending = { sx, sy, cx, cy };
+            return;
+          }
+        } else {
           const handles = this.renderer.getSelectionHandlesScreen(this.state.view, this.state.selection.bounds);
           const hitHandle = handles.find((h) => Math.hypot(h.sx - sx, h.sy - sy) <= 11);
           if (hitHandle) {
+            const cornerMap = { nw: 0, ne: 1, se: 2, sw: 3 };
+            if (e.shiftKey && cornerMap[hitHandle.id] !== undefined && this.state.selection.strokeIds.size > 0) {
+              this.enterDistortMode();
+              this.beginDistortCorner(cornerMap[hitHandle.id], cx, cy);
+              return;
+            }
             this.beginTransform(hitHandle.id, cx, cy);
             return;
           }
-        }
-        const b = this.state.selection.bounds;
-        if (cx >= b.minX && cx <= b.maxX && cy >= b.minY && cy <= b.maxY) {
-          this.pointerMode = 'pointer-pending';
-          this._pointerPending = { sx, sy, cx, cy };
-          return;
+          const b = this.state.selection.bounds;
+          if (cx >= b.minX && cx <= b.maxX && cy >= b.minY && cy <= b.maxY) {
+            this.pointerMode = 'pointer-pending';
+            this._pointerPending = { sx, sy, cx, cy };
+            return;
+          }
         }
       }
-      this.pickLayerAt(sx, sy, cx, cy);
-      if (this.state.selection && this.state.selection.bounds) {
-        this.pointerMode = 'pointer-pending-picked';
-        this._pointerPending = { sx, sy, cx, cy };
-      }
+      // No selection (or clicked outside selection): dragging pans the canvas; clicking picks layer
+      this.pointerMode = 'pointer-pan-or-pick';
+      this._pointerPending = { sx, sy, cx, cy };
+      this.dragOriginScreen = [sx, sy];
+      this.panStartCenter = [...this.state.view.panCenter];
       return;
     }
 
@@ -4706,12 +4725,29 @@ class MillitonApp {
       return;
     }
 
-    if ((this.pointerMode === 'pointer-pending' || this.pointerMode === 'pointer-pending-picked') && this._pointerPending) {
+    if (this.pointerMode === 'pointer-pending' && this._pointerPending) {
       if (Math.hypot(sx - this._pointerPending.sx, sy - this._pointerPending.sy) >= 4) {
         const start = this._pointerPending;
         this._pointerPending = null;
         this.beginTransform('move', start.cx, start.cy);
-        this.updateTransform(cx, cy, e.ctrlKey || this.state.mobLockSelRatio);
+        this.applyTransformMove(cx, cy, e.ctrlKey || this.state.mobLockSelRatio);
+        this.requestRender(true);
+      }
+      return;
+    }
+
+    if (this.pointerMode === 'pointer-pan-or-pick' && this._pointerPending) {
+      if (Math.hypot(sx - this._pointerPending.sx, sy - this._pointerPending.sy) >= 4) {
+        this._pointerPending = null;
+        this.pointerMode = 'pan';
+        this.canvasEl.style.cursor = 'grabbing';
+        const dx = sx - this.dragOriginScreen[0];
+        const dy = sy - this.dragOriginScreen[1];
+        const cosA = Math.cos(this.state.view.angle);
+        const sinA = Math.sin(this.state.view.angle);
+        this.state.view.panCenter[0] = this.panStartCenter[0] - (dx * cosA - dy * sinA) * this.state.view.scale;
+        this.state.view.panCenter[1] = this.panStartCenter[1] - (dy * cosA + dx * sinA) * this.state.view.scale;
+        this.requestRender();
       }
       return;
     }
@@ -4859,7 +4895,10 @@ class MillitonApp {
     this.pointerMode = null;
 
     if (mode === 'pan') {
-      this.canvasEl.style.cursor = this.state.tool === 'pan' ? 'grab' : 'crosshair';
+      if (this.state.tool === 'pan') this.canvasEl.style.cursor = 'grab';
+      else if (this.state.tool === 'pointer' || this.state.tool === 'select-rect' || this.state.tool === 'select-lasso') this.canvasEl.style.cursor = 'default';
+      else if (this.state.tool === 'eyedropper') this.canvasEl.style.cursor = 'copy';
+      else this.canvasEl.style.cursor = 'crosshair';
       this.saveCameraStateSync();
       return;
     }
@@ -4869,15 +4908,11 @@ class MillitonApp {
       return;
     }
 
-    if (mode === 'pointer-pending' && this._pointerPending) {
-      // Clicked inside active selection without dragging -> cycle overlapping layers!
+    if ((mode === 'pointer-pending' || mode === 'pointer-pan-or-pick') && this._pointerPending) {
+      // Clicked without dragging -> pick/select layer under cursor (or cycle overlapping layers / deselect empty)
       const p = this._pointerPending;
       this._pointerPending = null;
       this.pickLayerAt(p.sx, p.sy, p.cx, p.cy);
-      return;
-    }
-    if (mode === 'pointer-pending-picked') {
-      this._pointerPending = null;
       return;
     }
 
