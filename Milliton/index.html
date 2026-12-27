@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Milliton</title>
-  <link rel="stylesheet" href="styles.css?v=20261226o" />
+  <link rel="stylesheet" href="styles.css?v=20261227a" />
 </head>
 <body>
   <div id="app">
@@ -42,7 +42,37 @@
           <button id="text-tool-ok" type="button" class="flat-btn primary sm">OK</button>
           <button id="text-tool-cancel" type="button" class="flat-btn xs" title="Cancel (Esc)">&times;</button>
         </div>
+        <div id="text-tool-effects" class="text-tool-effects">
+          <label class="text-fx-item" data-i18n-title="text_spacing_tip" title="Letter spacing (double-click to reset)">
+            <span data-i18n="text_spacing">Spacing</span>
+            <input id="text-tool-spacing" type="range" min="-5" max="40" step="1" value="0" />
+            <span id="text-tool-spacing-val" class="text-fx-val">0</span>
+          </label>
+          <label class="text-fx-item" data-i18n-title="text_curve_tip" title="Text arc curvature (double-click to reset)">
+            <span data-i18n="text_curve">Curve</span>
+            <input id="text-tool-curve" type="range" min="-100" max="100" step="2" value="0" />
+            <span id="text-tool-curve-val" class="text-fx-val">0</span>
+          </label>
+          <div class="text-fx-shadow">
+            <label class="chk text-new-layer-chk">
+              <input id="text-tool-shadow" type="checkbox" />
+              <span data-i18n="text_shadow">Shadow</span>
+            </label>
+            <input id="text-tool-shadow-color" type="color" value="#000000" title="Shadow color" class="text-shadow-color hidden" />
+            <label id="text-tool-shadow-blur-wrap" class="text-fx-mini hidden" title="Shadow blur (px)">
+              <span data-i18n="text_shadow_blur">Blur</span>
+              <input id="text-tool-shadow-blur" type="number" min="0" max="24" value="4" class="num-input xs" />
+            </label>
+            <label id="text-tool-shadow-off-wrap" class="text-fx-mini hidden" title="Shadow offset (px)">
+              <span data-i18n="text_shadow_offset">Off</span>
+              <input id="text-tool-shadow-offset" type="number" min="0" max="24" value="2" class="num-input xs" />
+            </label>
+          </div>
+        </div>
         <textarea id="text-tool-input" rows="1" data-i18n-placeholder="text_placeholder" placeholder="Type text (Enter = OK, Shift+Enter = newline)..."></textarea>
+        <div id="text-tool-preview-wrap" class="text-tool-preview-wrap hidden">
+          <canvas id="text-tool-preview"></canvas>
+        </div>
       </div>
     </main>
 
@@ -651,6 +681,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=20261226o"></script>
+  <script type="module" src="js/app.js?v=20261227a"></script>
 </body>
 </html>

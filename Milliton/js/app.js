@@ -27,7 +27,7 @@ import {
 } from './shapes.js?v=20261226j';
 import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js?v=20261226d';
-import { t, getShapeLabel } from './i18n.js?v=20261226o';
+import { t, getShapeLabel } from './i18n.js?v=20261227a';
 import { ToolbarManager } from './toolbar.js?v=20261226n';
 import {
   generateBattleGridPaths,
@@ -993,6 +993,19 @@ class MillitonApp {
     const textBoldBtn = document.getElementById('text-tool-bold');
     const textItalicBtn = document.getElementById('text-tool-italic');
     const textNewLayerChk = document.getElementById('text-tool-new-layer');
+    const textEffectsBar = document.getElementById('text-tool-effects');
+    const textSpacingSlider = document.getElementById('text-tool-spacing');
+    const textSpacingVal = document.getElementById('text-tool-spacing-val');
+    const textCurveSlider = document.getElementById('text-tool-curve');
+    const textCurveVal = document.getElementById('text-tool-curve-val');
+    const textShadowChk = document.getElementById('text-tool-shadow');
+    const textShadowColor = document.getElementById('text-tool-shadow-color');
+    const textShadowBlurWrap = document.getElementById('text-tool-shadow-blur-wrap');
+    const textShadowBlur = document.getElementById('text-tool-shadow-blur');
+    const textShadowOffWrap = document.getElementById('text-tool-shadow-off-wrap');
+    const textShadowOffset = document.getElementById('text-tool-shadow-offset');
+    const textPreviewWrap = document.getElementById('text-tool-preview-wrap');
+    const textPreviewCanvas = document.getElementById('text-tool-preview');
 
     this._textPrefs = {
       font: textFontSel?.value || 'Arial, Helvetica, sans-serif',
@@ -1000,6 +1013,12 @@ class MillitonApp {
       bold: false,
       italic: false,
       newLayer: textNewLayerChk ? textNewLayerChk.checked : true,
+      spacing: 0,
+      curve: 0,
+      shadow: false,
+      shadowColor: '#000000',
+      shadowBlur: 4,
+      shadowOffset: 2,
     };
 
     if (textNewLayerChk) {
@@ -1020,15 +1039,224 @@ class MillitonApp {
       return val;
     };
 
+    const renderTextCanvas = (text, opts) => {
+      const {
+        fontFamily,
+        fontPx,
+        bold,
+        italic,
+        colorHex,
+        spacing = 0,
+        curve = 0,
+        shadow = false,
+        shadowColor = '#000000',
+        shadowBlur = 4,
+        shadowOffset = 2,
+        preview = false,
+      } = opts;
+
+      const lines = text.split(/\r?\n/);
+      // Supersample at 2x-4x for final PNG; 1.5x for fast live preview
+      const renderScale = preview
+        ? 1.5
+        : Math.max(2, Math.min(4, Math.ceil(144 / Math.max(12, fontPx))));
+      const basePx = preview ? Math.min(fontPx, 30) : fontPx;
+      let px = basePx * renderScale;
+      const spacingRatio = spacing / Math.max(12, fontPx);
+      let spPx = spacingRatio * px;
+      const lineHeightRatio = 1.24;
+      const stylePrefix = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}`;
+
+      const measureCanvas = document.createElement('canvas');
+      const mctx = measureCanvas.getContext('2d');
+      mctx.font = `${stylePrefix}${px}px ${fontFamily}`;
+
+      const lineData = lines.map((line) => {
+        const chars = Array.from(line);
+        const widths = chars.map((ch) => mctx.measureText(ch).width);
+        const totalW =
+          widths.reduce((acc, w) => acc + w, 0) +
+          Math.max(0, chars.length - 1) * spPx;
+        const m = mctx.measureText(line || ' ');
+        return { line, chars, widths, totalW, m };
+      });
+
+      let maxAscent = px * 0.85;
+      let maxDescent = px * 0.28;
+      let maxLeft = 0;
+      for (const ld of lineData) {
+        if (Number.isFinite(ld.m.actualBoundingBoxAscent)) maxAscent = Math.max(maxAscent, ld.m.actualBoundingBoxAscent);
+        if (Number.isFinite(ld.m.actualBoundingBoxDescent)) maxDescent = Math.max(maxDescent, ld.m.actualBoundingBoxDescent);
+        if (Number.isFinite(ld.m.actualBoundingBoxLeft)) maxLeft = Math.max(maxLeft, ld.m.actualBoundingBoxLeft);
+      }
+
+      const shScale = px / Math.max(12, fontPx);
+      const shBlurPx = shadow ? shadowBlur * shScale : 0;
+      const shOffPx = shadow ? shadowOffset * shScale : 0;
+      const shMargin = shadow ? Math.ceil(shBlurPx * 2.2 + Math.abs(shOffPx) + 4) : 0;
+      const pad = Math.ceil(px * 0.24) + shMargin;
+      const lineStep = px * lineHeightRatio;
+
+      const isCurved = Math.abs(curve) >= 0.5;
+      let rawW, rawH;
+      let arcMeta = null;
+
+      if (!isCurved) {
+        const maxW = Math.max(px * 0.5, ...lineData.map((ld) => Math.max(ld.totalW, (ld.m.actualBoundingBoxRight || 0) + maxLeft)));
+        rawW = Math.ceil(maxW + pad * 2);
+        rawH = Math.ceil(maxAscent + maxDescent + (lines.length - 1) * lineStep + pad * 2);
+      } else {
+        const sign = curve > 0 ? 1 : -1;
+        const longestW = Math.max(px * 2, ...lineData.map((ld) => ld.totalW));
+        const totalAngle = (Math.abs(curve) / 100) * Math.PI * 1.15;
+        const R0 = Math.max(px * 1.35, longestW / Math.max(0.05, totalAngle));
+        const glyphPad = Math.max(maxAscent, maxDescent, px) * 0.95;
+
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        const placements = [];
+        for (let i = 0; i < lineData.length; i++) {
+          const ld = lineData[i];
+          const Ri = sign > 0 ? Math.max(px * 0.85, R0 - i * lineStep) : (R0 + i * lineStep);
+          let cursor = 0;
+          const row = [];
+          for (let j = 0; j < ld.chars.length; j++) {
+            const w = ld.widths[j];
+            const xRel = cursor + w / 2 - ld.totalW / 2;
+            const theta = (xRel / Ri) * sign;
+            const gx = sign > 0 ? Ri * Math.sin(theta) : -Ri * Math.sin(theta);
+            const gy = sign > 0 ? -Ri * Math.cos(theta) : Ri * Math.cos(theta);
+            row.push({ ch: ld.chars[j], gx, gy, theta });
+            minX = Math.min(minX, gx - glyphPad);
+            maxX = Math.max(maxX, gx + glyphPad);
+            minY = Math.min(minY, gy - glyphPad);
+            maxY = Math.max(maxY, gy + glyphPad);
+            cursor += w + spPx;
+          }
+          placements.push(row);
+        }
+        if (!Number.isFinite(minX)) {
+          minX = -px; maxX = px; minY = -px; maxY = px;
+        }
+        rawW = Math.ceil(maxX - minX + pad * 2);
+        rawH = Math.ceil(maxY - minY + pad * 2);
+        arcMeta = { minX, minY, placements };
+      }
+
+      // Clamp to safe GPU texture size (max 4096px)
+      const maxDim = preview ? 720 : 4096;
+      let effScale = renderScale;
+      let shrink = 1;
+      if (rawW > maxDim || rawH > maxDim) {
+        shrink = maxDim / Math.max(rawW, rawH);
+        effScale *= shrink;
+        rawW = Math.max(2, Math.ceil(rawW * shrink));
+        rawH = Math.max(2, Math.ceil(rawH * shrink));
+      }
+
+      const c = document.createElement('canvas');
+      c.width = Math.max(2, rawW);
+      c.height = Math.max(2, rawH);
+      const ctx = c.getContext('2d');
+      ctx.save();
+      if (shrink < 1) ctx.scale(shrink, shrink);
+      ctx.font = `${stylePrefix}${px}px ${fontFamily}`;
+      ctx.fillStyle = colorHex;
+      if (shadow) {
+        ctx.shadowColor = shadowColor;
+        ctx.shadowBlur = shBlurPx * shrink;
+        ctx.shadowOffsetX = shOffPx * shrink;
+        ctx.shadowOffsetY = shOffPx * shrink;
+      }
+
+      if (!isCurved) {
+        ctx.textBaseline = 'alphabetic';
+        ctx.textAlign = 'left';
+        for (let i = 0; i < lineData.length; i++) {
+          const ld = lineData[i];
+          const y = pad + maxAscent + i * lineStep;
+          if (Math.abs(spPx) < 0.01) {
+            ctx.fillText(ld.line, pad + maxLeft, y);
+          } else {
+            let x = pad + maxLeft;
+            for (let j = 0; j < ld.chars.length; j++) {
+              ctx.fillText(ld.chars[j], x, y);
+              x += ld.widths[j] + spPx;
+            }
+          }
+        }
+      } else {
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'center';
+        const ox = pad - arcMeta.minX;
+        const oy = pad - arcMeta.minY;
+        for (const row of arcMeta.placements) {
+          for (const item of row) {
+            ctx.save();
+            ctx.translate(ox + item.gx, oy + item.gy);
+            ctx.rotate(item.theta);
+            ctx.fillText(item.ch, 0, 0);
+            ctx.restore();
+          }
+        }
+      }
+      ctx.restore();
+
+      return {
+        canvas: c,
+        cssWidth: c.width / effScale,
+        cssHeight: c.height / effScale,
+      };
+    };
+
     const syncTextInputPreview = () => {
       const fam = getResolvedFontFamily();
       textCustomFont.classList.toggle('hidden', textFontSel.value !== '__custom__');
       const isVec = fam === '__vector__';
       textBoldBtn.disabled = isVec;
       textItalicBtn.disabled = isVec;
+      if (textEffectsBar) textEffectsBar.classList.toggle('hidden', isVec);
+
+      const shOn = !isVec && this._textPrefs.shadow;
+      if (textShadowColor) textShadowColor.classList.toggle('hidden', !shOn);
+      if (textShadowBlurWrap) textShadowBlurWrap.classList.toggle('hidden', !shOn);
+      if (textShadowOffWrap) textShadowOffWrap.classList.toggle('hidden', !shOn);
+
       textInput.style.fontFamily = isVec ? 'var(--font)' : fam;
       textInput.style.fontWeight = !isVec && this._textPrefs.bold ? 'bold' : 'normal';
       textInput.style.fontStyle = !isVec && this._textPrefs.italic ? 'italic' : 'normal';
+      textInput.style.letterSpacing = !isVec && this._textPrefs.spacing ? `${Math.round(this._textPrefs.spacing * 0.45)}px` : '';
+
+      // Live canvas preview when effects (curve/shadow/spacing) are active and text is non-empty
+      if (textPreviewWrap && textPreviewCanvas) {
+        const val = textInput.value;
+        const hasFx =
+          !isVec &&
+          val.trim().length > 0 &&
+          (Math.abs(this._textPrefs.curve) >= 0.5 || this._textPrefs.shadow || Math.abs(this._textPrefs.spacing) >= 0.5);
+        textPreviewWrap.classList.toggle('hidden', !hasFx);
+        if (hasFx) {
+          const fontPx = Math.max(8, Math.min(400, parseInt(textSizeInput.value, 10) || 36));
+          const res = renderTextCanvas(val, {
+            fontFamily: fam,
+            fontPx,
+            bold: this._textPrefs.bold,
+            italic: this._textPrefs.italic,
+            colorHex: this.state.color,
+            spacing: this._textPrefs.spacing,
+            curve: this._textPrefs.curve,
+            shadow: this._textPrefs.shadow,
+            shadowColor: this._textPrefs.shadowColor,
+            shadowBlur: this._textPrefs.shadowBlur,
+            shadowOffset: this._textPrefs.shadowOffset,
+            preview: true,
+          });
+          textPreviewCanvas.width = res.canvas.width;
+          textPreviewCanvas.height = res.canvas.height;
+          const pctx = textPreviewCanvas.getContext('2d');
+          pctx.clearRect(0, 0, textPreviewCanvas.width, textPreviewCanvas.height);
+          pctx.drawImage(res.canvas, 0, 0);
+        }
+      }
     };
     this._syncTextInputPreview = syncTextInputPreview;
 
@@ -1043,6 +1271,7 @@ class MillitonApp {
       this._textPrefs.customFont = textCustomFont.value;
       syncTextInputPreview();
     });
+    textSizeInput.addEventListener('input', () => syncTextInputPreview());
     textBoldBtn.addEventListener('click', () => {
       this._textPrefs.bold = !this._textPrefs.bold;
       textBoldBtn.classList.toggle('active', this._textPrefs.bold);
@@ -1055,72 +1284,76 @@ class MillitonApp {
       syncTextInputPreview();
       textInput.focus();
     });
+    if (textSpacingSlider) {
+      textSpacingSlider.addEventListener('input', () => {
+        this._textPrefs.spacing = parseFloat(textSpacingSlider.value) || 0;
+        if (textSpacingVal) textSpacingVal.textContent = String(this._textPrefs.spacing);
+        syncTextInputPreview();
+      });
+      textSpacingSlider.addEventListener('dblclick', () => {
+        textSpacingSlider.value = '0';
+        this._textPrefs.spacing = 0;
+        if (textSpacingVal) textSpacingVal.textContent = '0';
+        syncTextInputPreview();
+      });
+    }
+    if (textCurveSlider) {
+      textCurveSlider.addEventListener('input', () => {
+        this._textPrefs.curve = parseFloat(textCurveSlider.value) || 0;
+        if (textCurveVal) textCurveVal.textContent = String(this._textPrefs.curve);
+        syncTextInputPreview();
+      });
+      textCurveSlider.addEventListener('dblclick', () => {
+        textCurveSlider.value = '0';
+        this._textPrefs.curve = 0;
+        if (textCurveVal) textCurveVal.textContent = '0';
+        syncTextInputPreview();
+      });
+    }
+    if (textShadowChk) {
+      textShadowChk.addEventListener('change', () => {
+        this._textPrefs.shadow = textShadowChk.checked;
+        syncTextInputPreview();
+      });
+    }
+    if (textShadowColor) {
+      textShadowColor.addEventListener('input', () => {
+        this._textPrefs.shadowColor = textShadowColor.value;
+        syncTextInputPreview();
+      });
+    }
+    if (textShadowBlur) {
+      textShadowBlur.addEventListener('input', () => {
+        this._textPrefs.shadowBlur = Math.max(0, Math.min(24, parseFloat(textShadowBlur.value) || 0));
+        syncTextInputPreview();
+      });
+    }
+    if (textShadowOffset) {
+      textShadowOffset.addEventListener('input', () => {
+        this._textPrefs.shadowOffset = Math.max(0, Math.min(24, parseFloat(textShadowOffset.value) || 0));
+        syncTextInputPreview();
+      });
+    }
 
     const renderTextToPng = (text, fontFamily, fontPx, bold, italic, colorHex) => {
-      const lines = text.split(/\r?\n/);
-      // Supersample at 3x-4x (or >= 144px internal size) so text stays razor-sharp when zooming
-      const renderScale = Math.max(2, Math.min(4, Math.ceil(144 / Math.max(12, fontPx))));
-      let px = fontPx * renderScale;
-      const lineHeightRatio = 1.24;
-      const stylePrefix = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}`;
-
-      const measureCanvas = document.createElement('canvas');
-      const mctx = measureCanvas.getContext('2d');
-      mctx.font = `${stylePrefix}${px}px ${fontFamily}`;
-
-      let maxW = 0;
-      let maxLeft = 0;
-      let maxAscent = px * 0.85;
-      let maxDescent = px * 0.28;
-      for (const line of lines) {
-        const m = mctx.measureText(line || ' ');
-        const left = Math.max(0, m.actualBoundingBoxLeft || 0);
-        const right = Math.max(m.width, m.actualBoundingBoxRight || 0);
-        maxLeft = Math.max(maxLeft, left);
-        maxW = Math.max(maxW, left + right);
-        if (Number.isFinite(m.actualBoundingBoxAscent)) maxAscent = Math.max(maxAscent, m.actualBoundingBoxAscent);
-        if (Number.isFinite(m.actualBoundingBoxDescent)) maxDescent = Math.max(maxDescent, m.actualBoundingBoxDescent);
-      }
-
-      const pad = Math.ceil(px * 0.22);
-      const lineStep = px * lineHeightRatio;
-      let rawW = Math.ceil(maxW + pad * 2);
-      let rawH = Math.ceil(maxAscent + maxDescent + (lines.length - 1) * lineStep + pad * 2);
-
-      // Clamp to safe GPU texture size (max 4096px)
-      const maxDim = 4096;
-      let effScale = renderScale;
-      if (rawW > maxDim || rawH > maxDim) {
-        const shrink = maxDim / Math.max(rawW, rawH);
-        effScale *= shrink;
-        px *= shrink;
-        rawW = Math.max(1, Math.ceil(rawW * shrink));
-        rawH = Math.max(1, Math.ceil(rawH * shrink));
-      }
-
-      const c = document.createElement('canvas');
-      c.width = Math.max(2, rawW);
-      c.height = Math.max(2, rawH);
-      const ctx = c.getContext('2d');
-      ctx.font = `${stylePrefix}${px}px ${fontFamily}`;
-      ctx.fillStyle = colorHex;
-      ctx.textBaseline = 'alphabetic';
-      ctx.textAlign = 'left';
-
-      const drawRatio = effScale / renderScale;
-      const drawPad = pad * drawRatio;
-      const drawLeft = maxLeft * drawRatio;
-      const drawAscent = maxAscent * drawRatio;
-      const drawLineStep = lineStep * drawRatio;
-
-      for (let i = 0; i < lines.length; i++) {
-        ctx.fillText(lines[i], drawPad + drawLeft, drawPad + drawAscent + i * drawLineStep);
-      }
-
+      const res = renderTextCanvas(text, {
+        fontFamily,
+        fontPx,
+        bold,
+        italic,
+        colorHex,
+        spacing: this._textPrefs.spacing,
+        curve: this._textPrefs.curve,
+        shadow: this._textPrefs.shadow,
+        shadowColor: this._textPrefs.shadowColor,
+        shadowBlur: this._textPrefs.shadowBlur,
+        shadowOffset: this._textPrefs.shadowOffset,
+        preview: false,
+      });
       return {
-        dataUrl: c.toDataURL('image/png'),
-        cssWidth: c.width / effScale,
-        cssHeight: c.height / effScale,
+        dataUrl: res.canvas.toDataURL('image/png'),
+        cssWidth: res.cssWidth,
+        cssHeight: res.cssHeight,
       };
     };
 
@@ -1275,6 +1508,7 @@ class MillitonApp {
     textInput.addEventListener('input', () => {
       textInput.style.height = 'auto';
       textInput.style.height = `${Math.min(160, textInput.scrollHeight)}px`;
+      syncTextInputPreview();
     });
     textInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commitText(); }
@@ -2851,8 +3085,8 @@ class MillitonApp {
       this._textAnchorCanvas = [cx, cy];
       const ov = document.getElementById('text-tool-overlay');
       const inp = document.getElementById('text-tool-input');
-      ov.style.left = `${Math.max(8, Math.min(window.innerWidth - 360, e.clientX))}px`;
-      ov.style.top = `${Math.max(34, Math.min(window.innerHeight - 100, e.clientY - 20))}px`;
+      ov.style.left = `${Math.max(8, Math.min(window.innerWidth - 460, e.clientX))}px`;
+      ov.style.top = `${Math.max(34, Math.min(window.innerHeight - 180, e.clientY - 20))}px`;
       ov.classList.remove('hidden');
       inp.value = '';
       inp.style.height = '';
