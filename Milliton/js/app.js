@@ -6,7 +6,7 @@ import {
   MILTON_DEFAULT_SCALE,
   StrokeFlag,
   LayerFlags,
-} from './mlt-format.js?v=20261226o';
+} from './mlt-format.js?v=20261227b';
 import {
   CanvasRenderer,
   canvasToScreen,
@@ -27,7 +27,7 @@ import {
 } from './shapes.js?v=20261226j';
 import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js?v=20261226d';
-import { t, getShapeLabel } from './i18n.js?v=20261227a';
+import { t, getShapeLabel } from './i18n.js?v=20261227b';
 import { ToolbarManager } from './toolbar.js?v=20261226n';
 import {
   generateBattleGridPaths,
@@ -124,6 +124,34 @@ async function idbClearLastCanvas() {
       tx.onerror = () => reject(tx.error);
     });
   } catch {}
+}
+
+async function idbLoadImportedFonts() {
+  try {
+    const db = await openMillitonDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get('imported_fonts_v1');
+      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return [];
+  }
+}
+
+async function idbSaveImportedFonts(fonts) {
+  try {
+    const db = await openMillitonDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(fonts, 'imported_fonts_v1');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (err) {
+    console.warn('Could not save imported fonts:', err);
+  }
 }
 const DEFAULT_SWATCHES = [
   '#1e293b', '#ffffff', '#ef4444', '#f97316', '#eab308', '#22c55e',
@@ -984,11 +1012,17 @@ class MillitonApp {
       });
     }
 
-    // Inline Text tool input (real fonts as crisp supersampled image layer + optional native .mlt vector font)
-    const textOverlay = document.getElementById('text-tool-overlay');
+    // Floating Text Panel (live non-destructive editing + transform + outline + shadow + custom imported fonts)
+    const textPanel = document.getElementById('panel-text');
+    const textEditBadge = document.getElementById('text-editing-badge');
     const textInput = document.getElementById('text-tool-input');
     const textFontSel = document.getElementById('text-tool-font');
+    const textImportedGroup = document.getElementById('text-imported-fonts-group');
+    const btnImportFont = document.getElementById('btn-import-font');
+    const btnDelImportedFont = document.getElementById('btn-del-imported-font');
+    const fileImportFont = document.getElementById('file-import-font');
     const textCustomFont = document.getElementById('text-tool-custom-font');
+    const textColorInput = document.getElementById('text-tool-color');
     const textSizeInput = document.getElementById('text-tool-size');
     const textBoldBtn = document.getElementById('text-tool-bold');
     const textItalicBtn = document.getElementById('text-tool-italic');
@@ -998,45 +1032,143 @@ class MillitonApp {
     const textSpacingVal = document.getElementById('text-tool-spacing-val');
     const textCurveSlider = document.getElementById('text-tool-curve');
     const textCurveVal = document.getElementById('text-tool-curve-val');
+    const textStrokeChk = document.getElementById('text-tool-stroke');
+    const textStrokeColor = document.getElementById('text-tool-stroke-color');
+    const textStrokeWidthWrap = document.getElementById('text-tool-stroke-width-wrap');
+    const textStrokeWidth = document.getElementById('text-tool-stroke-width');
     const textShadowChk = document.getElementById('text-tool-shadow');
     const textShadowColor = document.getElementById('text-tool-shadow-color');
     const textShadowBlurWrap = document.getElementById('text-tool-shadow-blur-wrap');
     const textShadowBlur = document.getElementById('text-tool-shadow-blur');
     const textShadowOffWrap = document.getElementById('text-tool-shadow-off-wrap');
     const textShadowOffset = document.getElementById('text-tool-shadow-offset');
-    const textPreviewWrap = document.getElementById('text-tool-preview-wrap');
-    const textPreviewCanvas = document.getElementById('text-tool-preview');
+
+    this._importedFonts = [];
+    this._editingTextLayerId = null;
+    this._textEditHistoryId = null;
+    this._textRenderToken = 0;
 
     this._textPrefs = {
       font: textFontSel?.value || 'Arial, Helvetica, sans-serif',
       customFont: '',
+      color: this.state.color || '#1e293b',
+      fontPx: 36,
       bold: false,
       italic: false,
       newLayer: textNewLayerChk ? textNewLayerChk.checked : true,
       spacing: 0,
       curve: 0,
+      stroke: false,
+      strokeColor: '#000000',
+      strokeWidth: 3,
       shadow: false,
       shadowColor: '#000000',
       shadowBlur: 4,
       shadowOffset: 2,
     };
+    if (textColorInput) textColorInput.value = this._textPrefs.color;
 
-    if (textNewLayerChk) {
-      textNewLayerChk.addEventListener('change', () => {
-        this._textPrefs.newLayer = textNewLayerChk.checked;
-        textInput.focus();
+    const rebuildImportedFontsDropdown = () => {
+      if (!textImportedGroup) return;
+      textImportedGroup.innerHTML = '';
+      for (const f of this._importedFonts) {
+        const opt = document.createElement('option');
+        opt.value = `__imported__:${f.name}`;
+        opt.textContent = f.name;
+        textImportedGroup.appendChild(opt);
+      }
+      textImportedGroup.classList.toggle('hidden', this._importedFonts.length === 0);
+      if (btnDelImportedFont) {
+        btnDelImportedFont.classList.toggle('hidden', !textFontSel.value.startsWith('__imported__:'));
+      }
+    };
+
+    const registerFontFace = async (name, dataUrl) => {
+      try {
+        const safeName = name.replace(/['"\\]/g, '');
+        const face = new FontFace(safeName, `url(${dataUrl})`);
+        await face.load();
+        document.fonts.add(face);
+        return true;
+      } catch (err) {
+        console.warn('Failed to load font:', name, err);
+        return false;
+      }
+    };
+
+    // Load previously imported custom fonts from IndexedDB
+    (async () => {
+      const saved = await idbLoadImportedFonts();
+      for (const item of saved) {
+        if (item?.name && item?.dataUrl) {
+          const ok = await registerFontFace(item.name, item.dataUrl);
+          if (ok) this._importedFonts.push(item);
+        }
+      }
+      rebuildImportedFontsDropdown();
+    })();
+
+    if (btnImportFont && fileImportFont) {
+      btnImportFont.addEventListener('click', () => fileImportFont.click());
+      fileImportFont.addEventListener('change', async (e) => {
+        const files = Array.from(e.target.files || []);
+        fileImportFont.value = '';
+        let lastAdded = null;
+        for (const file of files) {
+          const cleanName = file.name.replace(/\.[^.]+$/, '').replace(/['"\\]/g, '').trim() || `Font_${Date.now()}`;
+          const dataUrl = await new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => resolve(null);
+            reader.readAsDataURL(file);
+          });
+          if (!dataUrl) continue;
+          const ok = await registerFontFace(cleanName, dataUrl);
+          if (ok) {
+            this._importedFonts = this._importedFonts.filter((f) => f.name !== cleanName);
+            this._importedFonts.push({ name: cleanName, dataUrl });
+            lastAdded = cleanName;
+          }
+        }
+        if (lastAdded) {
+          await idbSaveImportedFonts(this._importedFonts);
+          rebuildImportedFontsDropdown();
+          textFontSel.value = `__imported__:${lastAdded}`;
+          this._textPrefs.font = textFontSel.value;
+          syncTextControlsUI();
+          applyLiveTextEdit();
+          this.setStatus(`Font imported: ${lastAdded}`);
+        }
       });
     }
 
-    const getResolvedFontFamily = () => {
-      const val = textFontSel.value;
-      if (val === '__vector__') return '__vector__';
-      if (val === '__custom__') {
-        const custom = (textCustomFont.value || '').trim();
+    if (btnDelImportedFont) {
+      btnDelImportedFont.addEventListener('click', async () => {
+        if (!textFontSel.value.startsWith('__imported__:')) return;
+        const name = textFontSel.value.slice('__imported__:'.length);
+        this._importedFonts = this._importedFonts.filter((f) => f.name !== name);
+        await idbSaveImportedFonts(this._importedFonts);
+        textFontSel.value = 'Arial, Helvetica, sans-serif';
+        this._textPrefs.font = textFontSel.value;
+        rebuildImportedFontsDropdown();
+        syncTextControlsUI();
+        applyLiveTextEdit();
+        this.setStatus(`Font removed: ${name}`);
+      });
+    }
+
+    const getResolvedFontFamily = (fontKey = textFontSel.value, customVal = textCustomFont.value) => {
+      if (fontKey === '__vector__') return '__vector__';
+      if (fontKey.startsWith('__imported__:')) {
+        const name = fontKey.slice('__imported__:'.length);
+        return `"${name}", sans-serif`;
+      }
+      if (fontKey === '__custom__') {
+        const custom = (customVal || '').trim();
         if (!custom) return 'sans-serif';
         return custom.includes(',') ? custom : `"${custom.replace(/"/g, '')}", sans-serif`;
       }
-      return val;
+      return fontKey;
     };
 
     const renderTextCanvas = (text, opts) => {
@@ -1048,22 +1180,21 @@ class MillitonApp {
         colorHex,
         spacing = 0,
         curve = 0,
+        stroke = false,
+        strokeColor = '#000000',
+        strokeWidth = 3,
         shadow = false,
         shadowColor = '#000000',
         shadowBlur = 4,
         shadowOffset = 2,
-        preview = false,
       } = opts;
 
       const lines = text.split(/\r?\n/);
-      // Supersample at 2x-4x for final PNG; 1.5x for fast live preview
-      const renderScale = preview
-        ? 1.5
-        : Math.max(2, Math.min(4, Math.ceil(144 / Math.max(12, fontPx))));
-      const basePx = preview ? Math.min(fontPx, 30) : fontPx;
-      let px = basePx * renderScale;
+      // Supersample at 2x-4x so text stays razor-sharp when zooming & transforming
+      const renderScale = Math.max(2, Math.min(4, Math.ceil(144 / Math.max(12, fontPx))));
+      let px = fontPx * renderScale;
       const spacingRatio = spacing / Math.max(12, fontPx);
-      let spPx = spacingRatio * px;
+      const spPx = spacingRatio * px;
       const lineHeightRatio = 1.24;
       const stylePrefix = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}`;
 
@@ -1091,10 +1222,12 @@ class MillitonApp {
       }
 
       const shScale = px / Math.max(12, fontPx);
+      const strokePx = stroke ? Math.max(0.5, strokeWidth) * 2 * shScale : 0;
+      const strokeMargin = stroke ? Math.ceil(strokePx * 0.65) : 0;
       const shBlurPx = shadow ? shadowBlur * shScale : 0;
       const shOffPx = shadow ? shadowOffset * shScale : 0;
       const shMargin = shadow ? Math.ceil(shBlurPx * 2.2 + Math.abs(shOffPx) + 4) : 0;
-      const pad = Math.ceil(px * 0.24) + shMargin;
+      const pad = Math.ceil(px * 0.24) + strokeMargin + shMargin;
       const lineStep = px * lineHeightRatio;
 
       const isCurved = Math.abs(curve) >= 0.5;
@@ -1110,7 +1243,7 @@ class MillitonApp {
         const longestW = Math.max(px * 2, ...lineData.map((ld) => ld.totalW));
         const totalAngle = (Math.abs(curve) / 100) * Math.PI * 1.15;
         const R0 = Math.max(px * 1.35, longestW / Math.max(0.05, totalAngle));
-        const glyphPad = Math.max(maxAscent, maxDescent, px) * 0.95;
+        const glyphPad = Math.max(maxAscent, maxDescent, px) * 0.95 + strokeMargin;
 
         let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
         const placements = [];
@@ -1143,7 +1276,7 @@ class MillitonApp {
       }
 
       // Clamp to safe GPU texture size (max 4096px)
-      const maxDim = preview ? 720 : 4096;
+      const maxDim = 4096;
       let effScale = renderScale;
       let shrink = 1;
       if (rawW > maxDim || rawH > maxDim) {
@@ -1161,12 +1294,36 @@ class MillitonApp {
       if (shrink < 1) ctx.scale(shrink, shrink);
       ctx.font = `${stylePrefix}${px}px ${fontFamily}`;
       ctx.fillStyle = colorHex;
-      if (shadow) {
-        ctx.shadowColor = shadowColor;
-        ctx.shadowBlur = shBlurPx * shrink;
-        ctx.shadowOffsetX = shOffPx * shrink;
-        ctx.shadowOffsetY = shOffPx * shrink;
-      }
+      ctx.lineJoin = 'round';
+      ctx.miterLimit = 2;
+
+      const drawGlyphAt = (str, x, y) => {
+        if (stroke) {
+          if (shadow) {
+            ctx.shadowColor = shadowColor;
+            ctx.shadowBlur = shBlurPx * shrink;
+            ctx.shadowOffsetX = shOffPx * shrink;
+            ctx.shadowOffsetY = shOffPx * shrink;
+          }
+          ctx.strokeStyle = strokeColor;
+          ctx.lineWidth = strokePx;
+          ctx.strokeText(str, x, y);
+          // Clear shadow before filling so inner fill stays crisp
+          ctx.shadowColor = 'transparent';
+          ctx.shadowBlur = 0;
+          ctx.shadowOffsetX = 0;
+          ctx.shadowOffsetY = 0;
+          ctx.fillText(str, x, y);
+        } else {
+          if (shadow) {
+            ctx.shadowColor = shadowColor;
+            ctx.shadowBlur = shBlurPx * shrink;
+            ctx.shadowOffsetX = shOffPx * shrink;
+            ctx.shadowOffsetY = shOffPx * shrink;
+          }
+          ctx.fillText(str, x, y);
+        }
+      };
 
       if (!isCurved) {
         ctx.textBaseline = 'alphabetic';
@@ -1175,11 +1332,11 @@ class MillitonApp {
           const ld = lineData[i];
           const y = pad + maxAscent + i * lineStep;
           if (Math.abs(spPx) < 0.01) {
-            ctx.fillText(ld.line, pad + maxLeft, y);
+            drawGlyphAt(ld.line, pad + maxLeft, y);
           } else {
             let x = pad + maxLeft;
             for (let j = 0; j < ld.chars.length; j++) {
-              ctx.fillText(ld.chars[j], x, y);
+              drawGlyphAt(ld.chars[j], x, y);
               x += ld.widths[j] + spPx;
             }
           }
@@ -1194,7 +1351,7 @@ class MillitonApp {
             ctx.save();
             ctx.translate(ox + item.gx, oy + item.gy);
             ctx.rotate(item.theta);
-            ctx.fillText(item.ch, 0, 0);
+            drawGlyphAt(item.ch, 0, 0);
             ctx.restore();
           }
         }
@@ -1202,19 +1359,27 @@ class MillitonApp {
       ctx.restore();
 
       return {
-        canvas: c,
+        dataUrl: c.toDataURL('image/png'),
         cssWidth: c.width / effScale,
         cssHeight: c.height / effScale,
       };
     };
 
-    const syncTextInputPreview = () => {
-      const fam = getResolvedFontFamily();
-      textCustomFont.classList.toggle('hidden', textFontSel.value !== '__custom__');
+    const syncTextControlsUI = () => {
+      const fontKey = textFontSel.value;
+      const fam = getResolvedFontFamily(fontKey, textCustomFont.value);
+      textCustomFont.classList.toggle('hidden', fontKey !== '__custom__');
+      if (btnDelImportedFont) {
+        btnDelImportedFont.classList.toggle('hidden', !fontKey.startsWith('__imported__:'));
+      }
       const isVec = fam === '__vector__';
       textBoldBtn.disabled = isVec;
       textItalicBtn.disabled = isVec;
       if (textEffectsBar) textEffectsBar.classList.toggle('hidden', isVec);
+
+      const stOn = !isVec && this._textPrefs.stroke;
+      if (textStrokeColor) textStrokeColor.classList.toggle('hidden', !stOn);
+      if (textStrokeWidthWrap) textStrokeWidthWrap.classList.toggle('hidden', !stOn);
 
       const shOn = !isVec && this._textPrefs.shadow;
       if (textShadowColor) textShadowColor.classList.toggle('hidden', !shOn);
@@ -1224,224 +1389,104 @@ class MillitonApp {
       textInput.style.fontFamily = isVec ? 'var(--font)' : fam;
       textInput.style.fontWeight = !isVec && this._textPrefs.bold ? 'bold' : 'normal';
       textInput.style.fontStyle = !isVec && this._textPrefs.italic ? 'italic' : 'normal';
-      textInput.style.letterSpacing = !isVec && this._textPrefs.spacing ? `${Math.round(this._textPrefs.spacing * 0.45)}px` : '';
 
-      // Live canvas preview when effects (curve/shadow/spacing) are active and text is non-empty
-      if (textPreviewWrap && textPreviewCanvas) {
-        const val = textInput.value;
-        const hasFx =
-          !isVec &&
-          val.trim().length > 0 &&
-          (Math.abs(this._textPrefs.curve) >= 0.5 || this._textPrefs.shadow || Math.abs(this._textPrefs.spacing) >= 0.5);
-        textPreviewWrap.classList.toggle('hidden', !hasFx);
-        if (hasFx) {
-          const fontPx = Math.max(8, Math.min(400, parseInt(textSizeInput.value, 10) || 36));
-          const res = renderTextCanvas(val, {
-            fontFamily: fam,
-            fontPx,
-            bold: this._textPrefs.bold,
-            italic: this._textPrefs.italic,
-            colorHex: this.state.color,
-            spacing: this._textPrefs.spacing,
-            curve: this._textPrefs.curve,
-            shadow: this._textPrefs.shadow,
-            shadowColor: this._textPrefs.shadowColor,
-            shadowBlur: this._textPrefs.shadowBlur,
-            shadowOffset: this._textPrefs.shadowOffset,
-            preview: true,
-          });
-          textPreviewCanvas.width = res.canvas.width;
-          textPreviewCanvas.height = res.canvas.height;
-          const pctx = textPreviewCanvas.getContext('2d');
-          pctx.clearRect(0, 0, textPreviewCanvas.width, textPreviewCanvas.height);
-          pctx.drawImage(res.canvas, 0, 0);
-        }
+      if (textEditBadge) {
+        textEditBadge.classList.toggle('hidden', this._editingTextLayerId == null);
       }
     };
-    this._syncTextInputPreview = syncTextInputPreview;
+    this._syncTextInputPreview = syncTextControlsUI;
 
-    textOverlay.addEventListener('pointerdown', (e) => e.stopPropagation());
-    textFontSel.addEventListener('change', () => {
-      this._textPrefs.font = textFontSel.value;
-      syncTextInputPreview();
-      if (textFontSel.value === '__custom__') textCustomFont.focus();
-      else textInput.focus();
+    const buildCurrentTextMeta = () => ({
+      text: textInput.value,
+      fontKey: textFontSel.value,
+      customFont: textCustomFont.value,
+      fontPx: Math.max(8, Math.min(400, parseInt(textSizeInput.value, 10) || 36)),
+      color: textColorInput ? textColorInput.value : this.state.color,
+      bold: !!this._textPrefs.bold,
+      italic: !!this._textPrefs.italic,
+      spacing: this._textPrefs.spacing || 0,
+      curve: this._textPrefs.curve || 0,
+      stroke: !!this._textPrefs.stroke,
+      strokeColor: this._textPrefs.strokeColor || '#000000',
+      strokeWidth: this._textPrefs.strokeWidth ?? 3,
+      shadow: !!this._textPrefs.shadow,
+      shadowColor: this._textPrefs.shadowColor || '#000000',
+      shadowBlur: this._textPrefs.shadowBlur ?? 4,
+      shadowOffset: this._textPrefs.shadowOffset ?? 2,
     });
-    textCustomFont.addEventListener('input', () => {
-      this._textPrefs.customFont = textCustomFont.value;
-      syncTextInputPreview();
-    });
-    textSizeInput.addEventListener('input', () => syncTextInputPreview());
-    textBoldBtn.addEventListener('click', () => {
-      this._textPrefs.bold = !this._textPrefs.bold;
-      textBoldBtn.classList.toggle('active', this._textPrefs.bold);
-      syncTextInputPreview();
-      textInput.focus();
-    });
-    textItalicBtn.addEventListener('click', () => {
-      this._textPrefs.italic = !this._textPrefs.italic;
-      textItalicBtn.classList.toggle('active', this._textPrefs.italic);
-      syncTextInputPreview();
-      textInput.focus();
-    });
-    if (textSpacingSlider) {
-      textSpacingSlider.addEventListener('input', () => {
-        this._textPrefs.spacing = parseFloat(textSpacingSlider.value) || 0;
-        if (textSpacingVal) textSpacingVal.textContent = String(this._textPrefs.spacing);
-        syncTextInputPreview();
-      });
-      textSpacingSlider.addEventListener('dblclick', () => {
-        textSpacingSlider.value = '0';
-        this._textPrefs.spacing = 0;
-        if (textSpacingVal) textSpacingVal.textContent = '0';
-        syncTextInputPreview();
-      });
-    }
-    if (textCurveSlider) {
-      textCurveSlider.addEventListener('input', () => {
-        this._textPrefs.curve = parseFloat(textCurveSlider.value) || 0;
-        if (textCurveVal) textCurveVal.textContent = String(this._textPrefs.curve);
-        syncTextInputPreview();
-      });
-      textCurveSlider.addEventListener('dblclick', () => {
-        textCurveSlider.value = '0';
-        this._textPrefs.curve = 0;
-        if (textCurveVal) textCurveVal.textContent = '0';
-        syncTextInputPreview();
-      });
-    }
-    if (textShadowChk) {
-      textShadowChk.addEventListener('change', () => {
-        this._textPrefs.shadow = textShadowChk.checked;
-        syncTextInputPreview();
-      });
-    }
-    if (textShadowColor) {
-      textShadowColor.addEventListener('input', () => {
-        this._textPrefs.shadowColor = textShadowColor.value;
-        syncTextInputPreview();
-      });
-    }
-    if (textShadowBlur) {
-      textShadowBlur.addEventListener('input', () => {
-        this._textPrefs.shadowBlur = Math.max(0, Math.min(24, parseFloat(textShadowBlur.value) || 0));
-        syncTextInputPreview();
-      });
-    }
-    if (textShadowOffset) {
-      textShadowOffset.addEventListener('input', () => {
-        this._textPrefs.shadowOffset = Math.max(0, Math.min(24, parseFloat(textShadowOffset.value) || 0));
-        syncTextInputPreview();
-      });
-    }
 
-    const renderTextToPng = (text, fontFamily, fontPx, bold, italic, colorHex) => {
-      const res = renderTextCanvas(text, {
+    const applyLiveTextEdit = () => {
+      const meta = buildCurrentTextMeta();
+      const fontFamily = getResolvedFontFamily(meta.fontKey, meta.customFont);
+      if (fontFamily === '__vector__') return; // Vector mode commits on Done/Enter
+      if (!meta.text || !meta.text.trim()) return;
+
+      const existing = this._editingTextLayerId != null ? this.getLayerById(this._editingTextLayerId) : null;
+      const rendered = renderTextCanvas(meta.text, {
         fontFamily,
-        fontPx,
-        bold,
-        italic,
-        colorHex,
-        spacing: this._textPrefs.spacing,
-        curve: this._textPrefs.curve,
-        shadow: this._textPrefs.shadow,
-        shadowColor: this._textPrefs.shadowColor,
-        shadowBlur: this._textPrefs.shadowBlur,
-        shadowOffset: this._textPrefs.shadowOffset,
-        preview: false,
+        fontPx: meta.fontPx,
+        bold: meta.bold,
+        italic: meta.italic,
+        colorHex: meta.color,
+        spacing: meta.spacing,
+        curve: meta.curve,
+        stroke: meta.stroke,
+        strokeColor: meta.strokeColor,
+        strokeWidth: meta.strokeWidth,
+        shadow: meta.shadow,
+        shadowColor: meta.shadowColor,
+        shadowBlur: meta.shadowBlur,
+        shadowOffset: meta.shadowOffset,
       });
-      return {
-        dataUrl: res.canvas.toDataURL('image/png'),
-        cssWidth: res.cssWidth,
-        cssHeight: res.cssHeight,
-      };
-    };
 
-    const commitText = () => {
-      const val = textInput.value;
-      textOverlay.classList.add('hidden');
-      textInput.value = '';
-      textInput.style.height = '';
-      if (!val || !val.trim() || !this._textAnchorCanvas) return;
-      const fontPx = Math.max(8, Math.min(400, parseInt(textSizeInput.value, 10) || 36));
-      const fontFamily = getResolvedFontFamily();
-      const createNewLayer = textNewLayerChk ? textNewLayerChk.checked : this._textPrefs.newLayer;
-      const cleanSnippet = val.trim().replace(/\s+/g, ' ').slice(0, 18);
-
-      if (fontFamily === '__vector__') {
-        const paths = generateVectorTextPaths(val, this._textAnchorCanvas[0], this._textAnchorCanvas[1], fontPx * this.state.view.scale);
-        if (paths.length === 0) return;
-        let layer;
-        if (createNewLayer) {
-          this.pushHistory();
-          const id = this.nextLayerId++;
-          const active = this.getActiveLayer();
-          const parentId = active && active.type === 'group' ? active.id : (active?.parentId ?? null);
-          layer = {
-            id,
-            type: 'vector',
-            name: `Text: ${cleanSnippet}`,
-            visible: true,
-            flags: LayerFlags.VISIBLE,
-            alpha: 1.0,
-            locked: false,
-            parentId,
-            strokes: [],
-            effects: [],
-          };
-          this.state.layers.push(layer);
-          this.state.activeLayerId = id;
-          this.state.selectedLayerIds = new Set([id]);
-        } else {
-          layer = this.ensureActiveVectorLayer();
-          this.pushHistory();
-        }
-        const rgb = hexToRgb01(this.state.color);
-        const a = this.state.opacity;
-        const strokeRad = Math.max(1, Math.round(Math.max(1.2, this.state.brushSize * 0.45) * this.state.view.scale));
-        const brush = {
-          radius: strokeRad,
-          color: [rgb[0] * a, rgb[1] * a, rgb[2] * a, a],
-          alpha: a,
-          pressureOpacityMin: 0.0,
-          hardness: 10.0,
-        };
-        const createdIds = new Set();
-        for (const pts of paths) {
-          const s = {
-            id: this.nextStrokeId++,
-            brush: { ...brush, color: [...brush.color] },
-            flags: 0,
-            points: pts,
-            pressures: pts.map(() => 1.0),
-            layerId: layer.id,
-          };
-          s._bounds = getStrokeBounds(s);
-          layer.strokes.push(s);
-          createdIds.add(s.id);
-        }
-        this.pushRecentColor(this.state.color);
-        this.state.selection = { strokeIds: createdIds, imageLayerIds: new Set(), bounds: null };
-        this.recomputeSelectionBounds();
-        this.renderLayersList();
-        this.requestRender(true);
-        return;
-      }
-
-      // Render real font as crisp supersampled transparent image layer (0 .mlt format changes!)
-      const rendered = renderTextToPng(
-        val,
-        fontFamily,
-        fontPx,
-        this._textPrefs.bold,
-        this._textPrefs.italic,
-        this.state.color
-      );
-      const anchor = [...this._textAnchorCanvas];
-      const scale = this.state.view.scale;
-      const viewAngle = this.state.view.angle || 0;
+      const token = ++this._textRenderToken;
       const img = new Image();
       img.onload = () => {
+        if (token !== this._textRenderToken) return;
+        const cleanSnippet = meta.text.trim().replace(/\s+/g, ' ').slice(0, 18);
+
+        if (existing && existing.type === 'image') {
+          if (this._textEditHistoryId !== existing.id) {
+            this.pushHistory();
+            this._textEditHistoryId = existing.id;
+          }
+          // Preserve current center, rotation, flip, and user scale factor from transform handles!
+          const cx = existing.x + existing.width / 2;
+          const cy = existing.y + existing.height / 2;
+          const baseScale = existing._baseViewScale || this.state.view.scale;
+          const prevBaseW = (existing._baseCssWidth || rendered.cssWidth) * baseScale;
+          const prevBaseH = (existing._baseCssHeight || rendered.cssHeight) * baseScale;
+          const userScaleX = prevBaseW > 0 ? existing.width / prevBaseW : 1;
+          const userScaleY = prevBaseH > 0 ? existing.height / prevBaseH : 1;
+
+          const newW = rendered.cssWidth * baseScale * userScaleX;
+          const newH = rendered.cssHeight * baseScale * userScaleY;
+          existing.x = cx - newW / 2;
+          existing.y = cy - newH / 2;
+          existing.width = newW;
+          existing.height = newH;
+          existing._baseCssWidth = rendered.cssWidth;
+          existing._baseCssHeight = rendered.cssHeight;
+          existing._baseViewScale = baseScale;
+          existing.name = `Text: ${cleanSnippet}`;
+          existing.dataUrl = rendered.dataUrl;
+          existing._img = img;
+          existing.textMeta = { ...meta };
+
+          if (this.state.selection?.imageLayerIds?.has(existing.id)) {
+            this.recomputeSelectionBounds();
+          }
+          this.renderLayersList();
+          this.requestRender(true);
+          return;
+        }
+
+        // Create new live-editable text layer at anchor (or viewport center if none)
+        const anchor = this._textAnchorCanvas || screenToCanvas(this.state.view, this.renderer.width / 2, this.renderer.height / 2);
+        const scale = this.state.view.scale;
+        const viewAngle = this.state.view.angle || 0;
+        const createNewLayer = textNewLayerChk ? textNewLayerChk.checked : this._textPrefs.newLayer;
+
         this.pushHistory();
         const id = this.nextLayerId++;
         const cw = rendered.cssWidth * scale;
@@ -1471,6 +1516,10 @@ class MillitonApp {
           locked: false,
           parentId,
           attachedLayerId,
+          textMeta: { ...meta },
+          _baseCssWidth: rendered.cssWidth,
+          _baseCssHeight: rendered.cssHeight,
+          _baseViewScale: scale,
           x: anchor[0],
           y: anchor[1] - ch * 0.5,
           width: cw,
@@ -1482,16 +1531,19 @@ class MillitonApp {
           _img: img,
         };
         this.state.layers.push(layer);
+        this._editingTextLayerId = id;
+        this._textEditHistoryId = id;
         if (createNewLayer) {
           this.state.activeLayerId = id;
           this.state.selectedLayerIds = new Set([id]);
         }
-        this.pushRecentColor(this.state.color);
+        this.pushRecentColor(meta.color);
         this.state.selection = {
           strokeIds: new Set(),
           imageLayerIds: new Set([id]),
           bounds: getImageLayerBounds(layer),
         };
+        syncTextControlsUI();
         this.updateSelectionBar();
         this.renderLayersList();
         this.requestRender(true);
@@ -1499,21 +1551,285 @@ class MillitonApp {
       img.src = rendered.dataUrl;
     };
 
-    document.getElementById('text-tool-ok').addEventListener('click', commitText);
-    document.getElementById('text-tool-cancel').addEventListener('click', () => {
-      textOverlay.classList.add('hidden');
+    const loadTextLayerIntoPanel = (layer) => {
+      if (!layer || !layer.textMeta) return;
+      const m = layer.textMeta;
+      this._editingTextLayerId = layer.id;
+      this._textEditHistoryId = null;
+      textInput.value = m.text || '';
+      if (m.fontKey && Array.from(textFontSel.options).some((o) => o.value === m.fontKey)) {
+        textFontSel.value = m.fontKey;
+      } else {
+        textFontSel.value = 'Arial, Helvetica, sans-serif';
+      }
+      textCustomFont.value = m.customFont || '';
+      textSizeInput.value = String(m.fontPx || 36);
+      if (textColorInput) textColorInput.value = m.color || '#1e293b';
+
+      this._textPrefs.font = textFontSel.value;
+      this._textPrefs.customFont = m.customFont || '';
+      this._textPrefs.color = m.color || '#1e293b';
+      this._textPrefs.fontPx = m.fontPx || 36;
+      this._textPrefs.bold = !!m.bold;
+      this._textPrefs.italic = !!m.italic;
+      this._textPrefs.spacing = m.spacing || 0;
+      this._textPrefs.curve = m.curve || 0;
+      this._textPrefs.stroke = !!m.stroke;
+      this._textPrefs.strokeColor = m.strokeColor || '#000000';
+      this._textPrefs.strokeWidth = m.strokeWidth ?? 3;
+      this._textPrefs.shadow = !!m.shadow;
+      this._textPrefs.shadowColor = m.shadowColor || '#000000';
+      this._textPrefs.shadowBlur = m.shadowBlur ?? 4;
+      this._textPrefs.shadowOffset = m.shadowOffset ?? 2;
+
+      textBoldBtn.classList.toggle('active', this._textPrefs.bold);
+      textItalicBtn.classList.toggle('active', this._textPrefs.italic);
+      if (textSpacingSlider) textSpacingSlider.value = String(this._textPrefs.spacing);
+      if (textSpacingVal) textSpacingVal.textContent = String(this._textPrefs.spacing);
+      if (textCurveSlider) textCurveSlider.value = String(this._textPrefs.curve);
+      if (textCurveVal) textCurveVal.textContent = String(this._textPrefs.curve);
+      if (textStrokeChk) textStrokeChk.checked = this._textPrefs.stroke;
+      if (textStrokeColor) textStrokeColor.value = this._textPrefs.strokeColor;
+      if (textStrokeWidth) textStrokeWidth.value = String(this._textPrefs.strokeWidth);
+      if (textShadowChk) textShadowChk.checked = this._textPrefs.shadow;
+      if (textShadowColor) textShadowColor.value = this._textPrefs.shadowColor;
+      if (textShadowBlur) textShadowBlur.value = String(this._textPrefs.shadowBlur);
+      if (textShadowOffset) textShadowOffset.value = String(this._textPrefs.shadowOffset);
+
+      syncTextControlsUI();
+      if (textPanel) {
+        textPanel.classList.remove('hidden', 'collapsed');
+        this.panelManager?.bringToFront(textPanel);
+      }
+    };
+    this._loadTextLayerIntoPanel = loadTextLayerIntoPanel;
+
+    const startFreshTextAt = (anchorCanvas) => {
+      this._editingTextLayerId = null;
+      this._textEditHistoryId = null;
+      this._textAnchorCanvas = anchorCanvas;
       textInput.value = '';
-      textInput.style.height = '';
+      if (textColorInput) {
+        textColorInput.value = this.state.color;
+        this._textPrefs.color = this.state.color;
+      }
+      syncTextControlsUI();
+      if (textPanel) {
+        textPanel.classList.remove('hidden', 'collapsed');
+        this.panelManager?.bringToFront(textPanel);
+      }
+      setTimeout(() => textInput.focus(), 10);
+    };
+    this._startFreshTextAt = startFreshTextAt;
+
+    const commitVectorOrFinishText = () => {
+      const val = textInput.value;
+      const fontFamily = getResolvedFontFamily();
+      if (fontFamily === '__vector__') {
+        if (!val || !val.trim()) return;
+        const anchor = this._textAnchorCanvas || screenToCanvas(this.state.view, this.renderer.width / 2, this.renderer.height / 2);
+        const fontPx = Math.max(8, Math.min(400, parseInt(textSizeInput.value, 10) || 36));
+        const paths = generateVectorTextPaths(val, anchor[0], anchor[1], fontPx * this.state.view.scale);
+        if (paths.length === 0) return;
+        const createNewLayer = textNewLayerChk ? textNewLayerChk.checked : this._textPrefs.newLayer;
+        const cleanSnippet = val.trim().replace(/\s+/g, ' ').slice(0, 18);
+        let layer;
+        if (createNewLayer) {
+          this.pushHistory();
+          const id = this.nextLayerId++;
+          const active = this.getActiveLayer();
+          const parentId = active && active.type === 'group' ? active.id : (active?.parentId ?? null);
+          layer = {
+            id,
+            type: 'vector',
+            name: `Text: ${cleanSnippet}`,
+            visible: true,
+            flags: LayerFlags.VISIBLE,
+            alpha: 1.0,
+            locked: false,
+            parentId,
+            strokes: [],
+            effects: [],
+          };
+          this.state.layers.push(layer);
+          this.state.activeLayerId = id;
+          this.state.selectedLayerIds = new Set([id]);
+        } else {
+          layer = this.ensureActiveVectorLayer();
+          this.pushHistory();
+        }
+        const colHex = textColorInput ? textColorInput.value : this.state.color;
+        const rgb = hexToRgb01(colHex);
+        const a = this.state.opacity;
+        const strokeRad = Math.max(1, Math.round(Math.max(1.2, this.state.brushSize * 0.45) * this.state.view.scale));
+        const brush = {
+          radius: strokeRad,
+          color: [rgb[0] * a, rgb[1] * a, rgb[2] * a, a],
+          alpha: a,
+          pressureOpacityMin: 0.0,
+          hardness: 10.0,
+        };
+        const createdIds = new Set();
+        for (const pts of paths) {
+          const s = {
+            id: this.nextStrokeId++,
+            brush: { ...brush, color: [...brush.color] },
+            flags: 0,
+            points: pts,
+            pressures: pts.map(() => 1.0),
+            layerId: layer.id,
+          };
+          s._bounds = getStrokeBounds(s);
+          layer.strokes.push(s);
+          createdIds.add(s.id);
+        }
+        this.pushRecentColor(colHex);
+        this.state.selection = { strokeIds: createdIds, imageLayerIds: new Set(), bounds: null };
+        this.recomputeSelectionBounds();
+        this.renderLayersList();
+        this.requestRender(true);
+        textInput.value = '';
+        return;
+      }
+
+      // Real font: already live on canvas; just finalize current edit session & release focus
+      if (val && val.trim() && this._editingTextLayerId == null) {
+        applyLiveTextEdit();
+      }
+      this._textEditHistoryId = null;
+      textInput.blur();
+    };
+
+    if (textNewLayerChk) {
+      textNewLayerChk.addEventListener('change', () => {
+        this._textPrefs.newLayer = textNewLayerChk.checked;
+      });
+    }
+    textFontSel.addEventListener('change', () => {
+      this._textPrefs.font = textFontSel.value;
+      syncTextControlsUI();
+      applyLiveTextEdit();
+      if (textFontSel.value === '__custom__') textCustomFont.focus();
     });
-    textInput.addEventListener('input', () => {
-      textInput.style.height = 'auto';
-      textInput.style.height = `${Math.min(160, textInput.scrollHeight)}px`;
-      syncTextInputPreview();
+    textCustomFont.addEventListener('input', () => {
+      this._textPrefs.customFont = textCustomFont.value;
+      syncTextControlsUI();
+      applyLiveTextEdit();
     });
+    if (textColorInput) {
+      textColorInput.addEventListener('input', () => {
+        this._textPrefs.color = textColorInput.value;
+        applyLiveTextEdit();
+      });
+    }
+    textSizeInput.addEventListener('input', () => {
+      this._textPrefs.fontPx = Math.max(8, Math.min(400, parseInt(textSizeInput.value, 10) || 36));
+      applyLiveTextEdit();
+    });
+    textBoldBtn.addEventListener('click', () => {
+      this._textPrefs.bold = !this._textPrefs.bold;
+      textBoldBtn.classList.toggle('active', this._textPrefs.bold);
+      syncTextControlsUI();
+      applyLiveTextEdit();
+    });
+    textItalicBtn.addEventListener('click', () => {
+      this._textPrefs.italic = !this._textPrefs.italic;
+      textItalicBtn.classList.toggle('active', this._textPrefs.italic);
+      syncTextControlsUI();
+      applyLiveTextEdit();
+    });
+    if (textSpacingSlider) {
+      textSpacingSlider.addEventListener('input', () => {
+        this._textPrefs.spacing = parseFloat(textSpacingSlider.value) || 0;
+        if (textSpacingVal) textSpacingVal.textContent = String(this._textPrefs.spacing);
+        applyLiveTextEdit();
+      });
+      textSpacingSlider.addEventListener('dblclick', () => {
+        textSpacingSlider.value = '0';
+        this._textPrefs.spacing = 0;
+        if (textSpacingVal) textSpacingVal.textContent = '0';
+        applyLiveTextEdit();
+      });
+    }
+    if (textCurveSlider) {
+      textCurveSlider.addEventListener('input', () => {
+        this._textPrefs.curve = parseFloat(textCurveSlider.value) || 0;
+        if (textCurveVal) textCurveVal.textContent = String(this._textPrefs.curve);
+        applyLiveTextEdit();
+      });
+      textCurveSlider.addEventListener('dblclick', () => {
+        textCurveSlider.value = '0';
+        this._textPrefs.curve = 0;
+        if (textCurveVal) textCurveVal.textContent = '0';
+        applyLiveTextEdit();
+      });
+    }
+    if (textStrokeChk) {
+      textStrokeChk.addEventListener('change', () => {
+        this._textPrefs.stroke = textStrokeChk.checked;
+        syncTextControlsUI();
+        applyLiveTextEdit();
+      });
+    }
+    if (textStrokeColor) {
+      textStrokeColor.addEventListener('input', () => {
+        this._textPrefs.strokeColor = textStrokeColor.value;
+        applyLiveTextEdit();
+      });
+    }
+    if (textStrokeWidth) {
+      textStrokeWidth.addEventListener('input', () => {
+        this._textPrefs.strokeWidth = Math.max(1, Math.min(24, parseFloat(textStrokeWidth.value) || 1));
+        applyLiveTextEdit();
+      });
+    }
+    if (textShadowChk) {
+      textShadowChk.addEventListener('change', () => {
+        this._textPrefs.shadow = textShadowChk.checked;
+        syncTextControlsUI();
+        applyLiveTextEdit();
+      });
+    }
+    if (textShadowColor) {
+      textShadowColor.addEventListener('input', () => {
+        this._textPrefs.shadowColor = textShadowColor.value;
+        applyLiveTextEdit();
+      });
+    }
+    if (textShadowBlur) {
+      textShadowBlur.addEventListener('input', () => {
+        this._textPrefs.shadowBlur = Math.max(0, Math.min(24, parseFloat(textShadowBlur.value) || 0));
+        applyLiveTextEdit();
+      });
+    }
+    if (textShadowOffset) {
+      textShadowOffset.addEventListener('input', () => {
+        this._textPrefs.shadowOffset = Math.max(0, Math.min(24, parseFloat(textShadowOffset.value) || 0));
+        applyLiveTextEdit();
+      });
+    }
+
+    textInput.addEventListener('input', () => applyLiveTextEdit());
     textInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commitText(); }
-      else if (e.key === 'Escape') { textOverlay.classList.add('hidden'); textInput.value = ''; textInput.style.height = ''; }
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        commitVectorOrFinishText();
+      } else if (e.key === 'Escape') {
+        textInput.blur();
+      }
     });
+
+    document.getElementById('text-tool-ok').addEventListener('click', commitVectorOrFinishText);
+    const newTextBtn = document.getElementById('text-tool-new-btn');
+    if (newTextBtn) {
+      newTextBtn.addEventListener('click', () => {
+        this.state.selection = null;
+        this.updateSelectionBar();
+        this.requestRender(false);
+        const center = screenToCanvas(this.state.view, this.renderer.width / 2, this.renderer.height / 2);
+        startFreshTextAt(center);
+      });
+    }
 
     // Shortcuts modal
     const scModal = document.getElementById('shortcuts-modal');
@@ -1815,11 +2131,12 @@ class MillitonApp {
     this.state.tool = tool;
     this.toolbar?.onToolActivated(tool);
 
-    // Contextual auto-open/close of Shapes & BattleGrid panels on desktop
+    // Contextual auto-open/close of Shapes, BattleGrid & Text panels on desktop
     const isMobile = window.matchMedia('(max-width: 900px)').matches;
     if (!isMobile) {
       const shapesPanel = document.getElementById('panel-shapes');
       const bgPanel = document.getElementById('panel-battlegrid');
+      const txtPanel = document.getElementById('panel-text');
       if (tool === 'shape') {
         shapesPanel?.classList.remove('hidden', 'collapsed');
         if (shapesPanel) this.panelManager.bringToFront(shapesPanel);
@@ -1828,9 +2145,17 @@ class MillitonApp {
         bgPanel?.classList.remove('hidden', 'collapsed');
         if (bgPanel) this.panelManager.bringToFront(bgPanel);
         shapesPanel?.classList.add('hidden');
+      } else if (tool === 'text') {
+        txtPanel?.classList.remove('hidden', 'collapsed');
+        if (txtPanel) this.panelManager.bringToFront(txtPanel);
+        shapesPanel?.classList.add('hidden');
+        bgPanel?.classList.add('hidden');
       } else {
         shapesPanel?.classList.add('hidden');
         bgPanel?.classList.add('hidden');
+        if (this._editingTextLayerId == null) {
+          txtPanel?.classList.add('hidden');
+        }
       }
     }
 
@@ -3080,18 +3405,27 @@ class MillitonApp {
       }
     }
 
-    // Text tool (T): open inline text input with font selector at click location
+    // Text tool (T): click an existing text object to edit/transform it, or click empty space to place new live text
     if (this.state.tool === 'text') {
-      this._textAnchorCanvas = [cx, cy];
-      const ov = document.getElementById('text-tool-overlay');
-      const inp = document.getElementById('text-tool-input');
-      ov.style.left = `${Math.max(8, Math.min(window.innerWidth - 460, e.clientX))}px`;
-      ov.style.top = `${Math.max(34, Math.min(window.innerHeight - 180, e.clientY - 20))}px`;
-      ov.classList.remove('hidden');
-      inp.value = '';
-      inp.style.height = '';
-      if (this._syncTextInputPreview) this._syncTextInputPreview();
-      setTimeout(() => inp.focus(), 10);
+      // Check if clicking an existing editable text layer (topmost first)
+      for (let i = this.state.layers.length - 1; i >= 0; i--) {
+        const l = this.state.layers[i];
+        if (l.type === 'image' && l.textMeta && this.isLayerEffectivelyVisible(l) && !this.isLayerEffectivelyLocked(l)) {
+          const b = getImageLayerBounds(l);
+          if (cx >= b.minX && cx <= b.maxX && cy >= b.minY && cy <= b.maxY) {
+            this.state.selection = {
+              strokeIds: new Set(),
+              imageLayerIds: new Set([l.id]),
+              bounds: b,
+            };
+            this.updateSelectionBar();
+            this.beginTransform('move', cx, cy);
+            this.requestRender(false);
+            return;
+          }
+        }
+      }
+      if (this._startFreshTextAt) this._startFreshTextAt([cx, cy]);
       return;
     }
 
@@ -4061,10 +4395,36 @@ class MillitonApp {
     const bar = document.getElementById('selection-bar');
     if (!this.state.selection) {
       bar.classList.add('hidden');
+      if (this._editingTextLayerId != null) {
+        this._editingTextLayerId = null;
+        this._textEditHistoryId = null;
+        if (this._syncTextInputPreview) this._syncTextInputPreview();
+        if (this.state.tool !== 'text') {
+          document.getElementById('panel-text')?.classList.add('hidden');
+        }
+      }
       return;
     }
     const sc = this.state.selection.strokeIds.size;
     const ic = this.state.selection.imageLayerIds.size;
+    // If a single editable text layer is selected, keep the Text panel synced & open so you can transform + edit freely!
+    if (sc === 0 && ic === 1) {
+      const onlyId = Array.from(this.state.selection.imageLayerIds)[0];
+      const l = this.getLayerById(onlyId);
+      if (l && l.textMeta) {
+        if (this._editingTextLayerId !== l.id && this._loadTextLayerIntoPanel) {
+          this._loadTextLayerIntoPanel(l);
+        }
+      } else if (this._editingTextLayerId != null) {
+        this._editingTextLayerId = null;
+        this._textEditHistoryId = null;
+        if (this._syncTextInputPreview) this._syncTextInputPreview();
+      }
+    } else if (this._editingTextLayerId != null) {
+      this._editingTextLayerId = null;
+      this._textEditHistoryId = null;
+      if (this._syncTextInputPreview) this._syncTextInputPreview();
+    }
     const parts = [];
     if (sc > 0) parts.push(`${sc} trazo${sc > 1 ? 's' : ''}`);
     if (ic > 0) parts.push(`${ic} imagen${ic > 1 ? 'es' : ''}`);

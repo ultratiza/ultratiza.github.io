@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Milliton</title>
-  <link rel="stylesheet" href="styles.css?v=20261227a" />
+  <link rel="stylesheet" href="styles.css?v=20261227b" />
 </head>
 <body>
   <div id="app">
@@ -15,64 +15,6 @@
       <!-- DROP OVERLAY -->
       <div id="drop-overlay" class="drop-overlay hidden">
         <div class="drop-box" data-i18n="drop_hint">Suelta un archivo .mlt o una imagen</div>
-      </div>
-
-      <!-- INLINE TEXT TOOL INPUT -->
-      <div id="text-tool-overlay" class="text-tool-overlay hidden">
-        <div class="text-tool-controls">
-          <select id="text-tool-font" class="sel-input" title="Font family">
-            <option value="Arial, Helvetica, sans-serif">Sans-serif</option>
-            <option value="Georgia, 'Times New Roman', serif">Serif</option>
-            <option value="'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif">Fantasy / Medieval</option>
-            <option value="'Segoe Script', 'Brush Script MT', cursive">Script</option>
-            <option value="'Consolas', 'Courier New', monospace">Monospace</option>
-            <option value="Impact, 'Arial Black', sans-serif">Display</option>
-            <option value="'Comic Sans MS', 'Trebuchet MS', sans-serif">Casual</option>
-            <option value="__custom__" data-i18n="text_font_custom">Custom...</option>
-            <option value="__vector__" data-i18n="text_font_vector">Vector (.mlt)</option>
-          </select>
-          <input id="text-tool-custom-font" type="text" class="hidden" placeholder="Font name..." title="System font name" />
-          <input id="text-tool-size" type="number" min="8" max="400" value="36" class="num-input xs" title="Font size (px)" />
-          <button id="text-tool-bold" type="button" class="flat-btn xs" title="Bold"><b>B</b></button>
-          <button id="text-tool-italic" type="button" class="flat-btn xs" title="Italic"><i>I</i></button>
-          <label class="chk text-new-layer-chk" data-i18n-title="text_new_layer_tip" title="Create text on a new layer (unchecked = paste on selected layer)">
-            <input id="text-tool-new-layer" type="checkbox" checked />
-            <span data-i18n="text_new_layer">New layer</span>
-          </label>
-          <button id="text-tool-ok" type="button" class="flat-btn primary sm">OK</button>
-          <button id="text-tool-cancel" type="button" class="flat-btn xs" title="Cancel (Esc)">&times;</button>
-        </div>
-        <div id="text-tool-effects" class="text-tool-effects">
-          <label class="text-fx-item" data-i18n-title="text_spacing_tip" title="Letter spacing (double-click to reset)">
-            <span data-i18n="text_spacing">Spacing</span>
-            <input id="text-tool-spacing" type="range" min="-5" max="40" step="1" value="0" />
-            <span id="text-tool-spacing-val" class="text-fx-val">0</span>
-          </label>
-          <label class="text-fx-item" data-i18n-title="text_curve_tip" title="Text arc curvature (double-click to reset)">
-            <span data-i18n="text_curve">Curve</span>
-            <input id="text-tool-curve" type="range" min="-100" max="100" step="2" value="0" />
-            <span id="text-tool-curve-val" class="text-fx-val">0</span>
-          </label>
-          <div class="text-fx-shadow">
-            <label class="chk text-new-layer-chk">
-              <input id="text-tool-shadow" type="checkbox" />
-              <span data-i18n="text_shadow">Shadow</span>
-            </label>
-            <input id="text-tool-shadow-color" type="color" value="#000000" title="Shadow color" class="text-shadow-color hidden" />
-            <label id="text-tool-shadow-blur-wrap" class="text-fx-mini hidden" title="Shadow blur (px)">
-              <span data-i18n="text_shadow_blur">Blur</span>
-              <input id="text-tool-shadow-blur" type="number" min="0" max="24" value="4" class="num-input xs" />
-            </label>
-            <label id="text-tool-shadow-off-wrap" class="text-fx-mini hidden" title="Shadow offset (px)">
-              <span data-i18n="text_shadow_offset">Off</span>
-              <input id="text-tool-shadow-offset" type="number" min="0" max="24" value="2" class="num-input xs" />
-            </label>
-          </div>
-        </div>
-        <textarea id="text-tool-input" rows="1" data-i18n-placeholder="text_placeholder" placeholder="Type text (Enter = OK, Shift+Enter = newline)..."></textarea>
-        <div id="text-tool-preview-wrap" class="text-tool-preview-wrap hidden">
-          <canvas id="text-tool-preview"></canvas>
-        </div>
       </div>
     </main>
 
@@ -316,6 +258,109 @@
       <div class="fp-resize" data-resize-handle></div>
     </section>
 
+    <!-- FLOATING PANEL: TEXT (DETACHABLE, LIVE EDITABLE) -->
+    <section id="panel-text" class="float-panel hidden" data-panel="panel-text" style="left: 72px; top: 38px; width: 296px; height: auto;">
+      <div class="fp-header" data-drag-handle>
+        <span class="fp-title" data-i18n="panel_text">Text</span>
+        <span id="text-editing-badge" class="text-edit-badge hidden" data-i18n="text_editing_live">Editing</span>
+        <div class="fp-actions">
+          <button class="fp-btn" data-collapse-panel title="Minimize">
+            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 5h6" stroke="currentColor" stroke-width="1.3"/></svg>
+          </button>
+          <button id="btn-close-text-panel" class="fp-btn" data-close-panel title="Close">
+            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.3"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="fp-body text-panel-body">
+        <textarea id="text-tool-input" rows="2" data-i18n-placeholder="text_placeholder" placeholder="Type text (Shift+Enter = newline)..."></textarea>
+
+        <div class="text-row">
+          <select id="text-tool-font" class="sel-input" style="flex:1;min-width:0;" title="Font family">
+            <optgroup label="Standard">
+              <option value="Arial, Helvetica, sans-serif">Sans-serif</option>
+              <option value="Georgia, 'Times New Roman', serif">Serif</option>
+              <option value="'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif">Fantasy / Medieval</option>
+              <option value="'Segoe Script', 'Brush Script MT', cursive">Script</option>
+              <option value="'Consolas', 'Courier New', monospace">Monospace</option>
+              <option value="Impact, 'Arial Black', sans-serif">Display</option>
+              <option value="'Comic Sans MS', 'Trebuchet MS', sans-serif">Casual</option>
+            </optgroup>
+            <optgroup id="text-imported-fonts-group" label="Imported" class="hidden"></optgroup>
+            <optgroup label="Other">
+              <option value="__custom__" data-i18n="text_font_custom">Custom font...</option>
+              <option value="__vector__" data-i18n="text_font_vector">Vector (.mlt)</option>
+            </optgroup>
+          </select>
+          <button id="btn-import-font" type="button" class="flat-btn xs" data-i18n-title="text_import_font_tip" title="Import .ttf / .otf / .woff font" data-i18n="text_import_font">+ Font</button>
+          <button id="btn-del-imported-font" type="button" class="flat-btn xs danger hidden" title="Remove imported font">&times;</button>
+        </div>
+
+        <input id="text-tool-custom-font" type="text" class="hidden text-custom-font-inp" placeholder="System font name (e.g. Cinzel)..." />
+
+        <div class="text-row">
+          <input id="text-tool-color" type="color" value="#1e293b" class="text-color-pick" title="Text color" />
+          <label class="text-fx-mini" title="Font size (px)">
+            <span data-i18n="lbl_size">Size</span>
+            <input id="text-tool-size" type="number" min="8" max="400" value="36" class="num-input xs" />
+          </label>
+          <button id="text-tool-bold" type="button" class="flat-btn xs" title="Bold"><b>B</b></button>
+          <button id="text-tool-italic" type="button" class="flat-btn xs" title="Italic"><i>I</i></button>
+          <label class="chk text-new-layer-chk" style="margin-left:auto;" data-i18n-title="text_new_layer_tip" title="Create text on a new layer (unchecked = paste on selected layer)">
+            <input id="text-tool-new-layer" type="checkbox" checked />
+            <span data-i18n="text_new_layer">New layer</span>
+          </label>
+        </div>
+
+        <div id="text-tool-effects" class="text-panel-effects">
+          <div class="text-slider-row" data-i18n-title="text_spacing_tip" title="Letter spacing (double-click to reset)">
+            <span class="text-lbl" data-i18n="text_spacing">Spacing</span>
+            <input id="text-tool-spacing" type="range" min="-5" max="40" step="1" value="0" />
+            <span id="text-tool-spacing-val" class="text-fx-val">0</span>
+          </div>
+          <div class="text-slider-row" data-i18n-title="text_curve_tip" title="Text arc curvature (double-click to reset)">
+            <span class="text-lbl" data-i18n="text_curve">Curve</span>
+            <input id="text-tool-curve" type="range" min="-100" max="100" step="2" value="0" />
+            <span id="text-tool-curve-val" class="text-fx-val">0</span>
+          </div>
+
+          <div class="text-row text-fx-group">
+            <label class="chk text-new-layer-chk">
+              <input id="text-tool-stroke" type="checkbox" />
+              <span data-i18n="text_outline">Outline</span>
+            </label>
+            <input id="text-tool-stroke-color" type="color" value="#000000" title="Outline color" class="text-shadow-color hidden" />
+            <label id="text-tool-stroke-width-wrap" class="text-fx-mini hidden" title="Outline width (px)">
+              <span data-i18n="exp_grid_width">Width</span>
+              <input id="text-tool-stroke-width" type="number" min="1" max="24" value="3" class="num-input xs" />
+            </label>
+          </div>
+
+          <div class="text-row text-fx-group">
+            <label class="chk text-new-layer-chk">
+              <input id="text-tool-shadow" type="checkbox" />
+              <span data-i18n="text_shadow">Shadow</span>
+            </label>
+            <input id="text-tool-shadow-color" type="color" value="#000000" title="Shadow color" class="text-shadow-color hidden" />
+            <label id="text-tool-shadow-blur-wrap" class="text-fx-mini hidden" title="Shadow blur (px)">
+              <span data-i18n="text_shadow_blur">Blur</span>
+              <input id="text-tool-shadow-blur" type="number" min="0" max="24" value="4" class="num-input xs" />
+            </label>
+            <label id="text-tool-shadow-off-wrap" class="text-fx-mini hidden" title="Shadow offset (px)">
+              <span data-i18n="text_shadow_offset">Off</span>
+              <input id="text-tool-shadow-offset" type="number" min="0" max="24" value="2" class="num-input xs" />
+            </label>
+          </div>
+        </div>
+
+        <div class="text-row" style="justify-content:space-between;margin-top:2px;">
+          <button id="text-tool-new-btn" type="button" class="flat-btn sm" data-i18n="text_new_btn">New text</button>
+          <button id="text-tool-ok" type="button" class="flat-btn primary sm" data-i18n="text_done_btn">Done</button>
+        </div>
+      </div>
+      <div class="fp-resize" data-resize-handle></div>
+    </section>
+
     <!-- FLOATING SELECTION BAR (DRAGGABLE) -->
     <section id="selection-bar" class="float-panel sel-panel hidden" data-panel="selection-bar" style="left: 50%; top: 40px; transform: translateX(-50%); width: auto; height: auto;">
       <div class="fp-header compact" data-drag-handle>
@@ -381,6 +426,7 @@
   <input id="file-open-mlt" type="file" accept=".mlt" class="hidden" />
   <input id="file-open-sidecar" type="file" accept=".json,.milliton.json" class="hidden" />
   <input id="file-import-img" type="file" accept="image/*" multiple class="hidden" />
+  <input id="file-import-font" type="file" accept=".ttf,.otf,.woff,.woff2" multiple class="hidden" />
   <input id="se-import-file" type="file" accept=".json" class="hidden" />
 
   <!-- MODAL: OPTIONS -->
@@ -681,6 +727,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=20261227a"></script>
+  <script type="module" src="js/app.js?v=20261227b"></script>
 </body>
 </html>
