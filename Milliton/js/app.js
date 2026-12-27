@@ -3131,12 +3131,8 @@ class MillitonApp {
       const outCanvas = document.createElement('canvas');
       outCanvas.width = outW;
       outCanvas.height = outH;
-      const tempRenderer = new CanvasRenderer(outCanvas);
-      tempRenderer.dpr = 1;
-      tempRenderer.width = outW;
-      tempRenderer.height = outH;
-      tempRenderer.strokeCanvas.width = outW;
-      tempRenderer.strokeCanvas.height = outH;
+      const octx = outCanvas.getContext('2d', { alpha: true });
+      octx.clearRect(0, 0, outW, outH);
 
       const localView = {
         ...this.state.view,
@@ -3146,9 +3142,8 @@ class MillitonApp {
         zoomCenter: [outW / 2, outH / 2],
         scale: cw / outW,
       };
-      const octx = outCanvas.getContext('2d');
-      for (const imgL of maskImages) tempRenderer.drawImageLayer(octx, localView, imgL, 1);
-      for (const s of maskStrokes) tempRenderer.drawStrokeOnCtx(octx, localView, s, false);
+      for (const imgL of maskImages) this.renderer.drawImageLayer(octx, localView, imgL, 1);
+      for (const s of maskStrokes) this.renderer.drawStrokeOnCtx(octx, localView, s, false);
 
       // Clip gradient strictly inside opaque pixels using source-in!
       const [gx0, gy0] = canvasToScreen(localView, gp.p0[0], gp.p0[1]);
@@ -4338,17 +4333,29 @@ class MillitonApp {
 
     if (e.button !== 0) return;
 
-    // Pointer tool (V): allow grabbing active transform handles (corners/rotate), otherwise pick layer + stroke
+    // Pointer tool (V): grab transform handles, drag inside selection to move, or click (without dragging) to pick/cycle overlapping layers!
     if (this.state.tool === 'pointer') {
-      if (this.state.selection && this.state.selection.bounds && !this.state.selection.distortQuad) {
-        const handles = this.renderer.getSelectionHandlesScreen(this.state.view, this.state.selection.bounds);
-        const hitHandle = handles.find((h) => Math.hypot(h.sx - sx, h.sy - sy) <= 11);
-        if (hitHandle) {
-          this.beginTransform(hitHandle.id, cx, cy);
+      if (this.state.selection && this.state.selection.bounds) {
+        if (!this.state.selection.distortQuad) {
+          const handles = this.renderer.getSelectionHandlesScreen(this.state.view, this.state.selection.bounds);
+          const hitHandle = handles.find((h) => Math.hypot(h.sx - sx, h.sy - sy) <= 11);
+          if (hitHandle) {
+            this.beginTransform(hitHandle.id, cx, cy);
+            return;
+          }
+        }
+        const b = this.state.selection.bounds;
+        if (cx >= b.minX && cx <= b.maxX && cy >= b.minY && cy <= b.maxY) {
+          this.pointerMode = 'pointer-pending';
+          this._pointerPending = { sx, sy, cx, cy };
           return;
         }
       }
       this.pickLayerAt(sx, sy, cx, cy);
+      if (this.state.selection && this.state.selection.bounds) {
+        this.pointerMode = 'pointer-pending-picked';
+        this._pointerPending = { sx, sy, cx, cy };
+      }
       return;
     }
 
@@ -4697,6 +4704,16 @@ class MillitonApp {
       return;
     }
 
+    if ((this.pointerMode === 'pointer-pending' || this.pointerMode === 'pointer-pending-picked') && this._pointerPending) {
+      if (Math.hypot(sx - this._pointerPending.sx, sy - this._pointerPending.sy) >= 4) {
+        const start = this._pointerPending;
+        this._pointerPending = null;
+        this.beginTransform('move', start.cx, start.cy);
+        this.updateTransform(cx, cy, e.ctrlKey || this.state.mobLockSelRatio);
+      }
+      return;
+    }
+
     if (this.pointerMode === 'gradient' && this.state.gradientPreview) {
       let tx = cx, ty = cy;
       if (e.ctrlKey) {
@@ -4847,6 +4864,18 @@ class MillitonApp {
 
     if (mode === 'rotate' || mode === 'drag-zoom') {
       this.saveCameraStateSync();
+      return;
+    }
+
+    if (mode === 'pointer-pending' && this._pointerPending) {
+      // Clicked inside active selection without dragging -> cycle overlapping layers!
+      const p = this._pointerPending;
+      this._pointerPending = null;
+      this.pickLayerAt(p.sx, p.sy, p.cx, p.cy);
+      return;
+    }
+    if (mode === 'pointer-pending-picked') {
+      this._pointerPending = null;
       return;
     }
 
