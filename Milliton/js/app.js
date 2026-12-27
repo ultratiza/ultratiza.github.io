@@ -5369,6 +5369,77 @@ class MillitonApp {
 
   bindKeyboardAndPaste() {
     window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        // 1. Snap overlay has its own Escape handler
+        const snapOv = document.getElementById('export-snap-overlay');
+        if (snapOv && !snapOv.classList.contains('hidden')) return;
+
+        // 2. Close topmost blocking modal / lightbox (even if an input inside it is focused)
+        const blockingModals = [
+          'exp-fullscreen-modal',
+          'export-png-modal',
+          'shape-editor-modal',
+          'shortcuts-modal',
+          'options-modal',
+          'about-modal',
+          'toolbar-customize-modal',
+        ];
+        for (const mid of blockingModals) {
+          const el = document.getElementById(mid);
+          if (el && !el.classList.contains('hidden')) {
+            e.preventDefault();
+            el.classList.add('hidden');
+            return;
+          }
+        }
+
+        // 3. Close open tool flyout or dropdown menus
+        const flyout = document.getElementById('tool-flyout');
+        if (flyout && !flyout.classList.contains('hidden')) {
+          e.preventDefault();
+          flyout.classList.add('hidden');
+          return;
+        }
+        const openMenu = document.querySelector('.menu-dropdown.open');
+        if (openMenu) {
+          e.preventDefault();
+          openMenu.classList.remove('open');
+          return;
+        }
+
+        // 4. Blur active text/number input
+        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') {
+          e.target.blur();
+          return;
+        }
+
+        // 5. Cancel any active canvas operation & clear selection
+        if (this.pointerMode === 'transform' || this.pointerMode === 'distort') {
+          this.pointerMode = null;
+          this.transformCtx = null;
+          this.distortCtx = null;
+          this.undo();
+        } else {
+          this.pointerMode = null;
+        }
+        this.isShiftBrushSizing = false;
+        this.state.isShiftSizing = false;
+        this.state.shiftAnchorPos = null;
+        this.isAltOpacitySizing = false;
+        this.state.isAltOpacity = false;
+        this.state.altAnchorPos = null;
+        this.state.workingStroke = null;
+        this.state.previewStrokes = [];
+        this.state.marquee = null;
+        this.state.freePolyPoints = [];
+        this.state.bezierState = null;
+        this.state.selection = null;
+        this.updateSelectionBar();
+        this.setTool(this.state.tool);
+        this.requestRender(true);
+        return;
+      }
+
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') {
         return;
       }
@@ -5497,15 +5568,6 @@ class MillitonApp {
 
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (this.state.selection) { e.preventDefault(); this.deleteSelection(); }
-        return;
-      }
-      if (e.key === 'Escape') {
-        this.state.selection = null;
-        this.state.freePolyPoints = [];
-        this.state.bezierState = null;
-        this.state.previewStrokes = [];
-        this.updateSelectionBar();
-        this.requestRender(true);
         return;
       }
       if (e.key === 'Enter') {
