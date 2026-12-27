@@ -27,7 +27,7 @@ import {
 } from './shapes.js?v=20261226j';
 import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js?v=20261227c';
-import { t, getShapeLabel } from './i18n.js?v=20261227c';
+import { t, getShapeLabel } from './i18n.js?v=20261227e';
 import { ToolbarManager } from './toolbar.js?v=20261226n';
 import {
   generateBattleGridPaths,
@@ -1037,12 +1037,16 @@ class MillitonApp {
     const textStrokeColor = document.getElementById('text-tool-stroke-color');
     const textStrokeWidthWrap = document.getElementById('text-tool-stroke-width-wrap');
     const textStrokeWidth = document.getElementById('text-tool-stroke-width');
+    const textStrokeOpWrap = document.getElementById('text-tool-stroke-op-wrap');
+    const textStrokeOpacity = document.getElementById('text-tool-stroke-opacity');
     const textShadowChk = document.getElementById('text-tool-shadow');
     const textShadowColor = document.getElementById('text-tool-shadow-color');
     const textShadowBlurWrap = document.getElementById('text-tool-shadow-blur-wrap');
     const textShadowBlur = document.getElementById('text-tool-shadow-blur');
     const textShadowOffWrap = document.getElementById('text-tool-shadow-off-wrap');
     const textShadowOffset = document.getElementById('text-tool-shadow-offset');
+    const textShadowOpWrap = document.getElementById('text-tool-shadow-op-wrap');
+    const textShadowOpacity = document.getElementById('text-tool-shadow-opacity');
 
     this._importedFonts = [];
     this._editingTextLayerId = null;
@@ -1062,10 +1066,12 @@ class MillitonApp {
       stroke: false,
       strokeColor: '#000000',
       strokeWidth: 3,
+      strokeOpacity: 100,
       shadow: false,
       shadowColor: '#000000',
       shadowBlur: 4,
       shadowOffset: 2,
+      shadowOpacity: 75,
     };
     if (textColorInput) textColorInput.value = this._textPrefs.color;
 
@@ -1184,11 +1190,21 @@ class MillitonApp {
         stroke = false,
         strokeColor = '#000000',
         strokeWidth = 3,
+        strokeOpacity = 100,
         shadow = false,
         shadowColor = '#000000',
         shadowBlur = 4,
         shadowOffset = 2,
+        shadowOpacity = 75,
       } = opts;
+
+      const hexToRgba = (hex, pct) => {
+        const [r, g, b] = hexToRgb01(hex || '#000000');
+        const a = Math.max(0.05, Math.min(1, (pct ?? 100) / 100));
+        return `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${a.toFixed(3)})`;
+      };
+      const resolvedStrokeColor = hexToRgba(strokeColor, strokeOpacity);
+      const resolvedShadowColor = hexToRgba(shadowColor, shadowOpacity);
 
       const lines = text.split(/\r?\n/);
       // Supersample at 2x-4x so text stays razor-sharp when zooming & transforming
@@ -1301,12 +1317,12 @@ class MillitonApp {
       const drawGlyphAt = (str, x, y) => {
         if (stroke) {
           if (shadow) {
-            ctx.shadowColor = shadowColor;
+            ctx.shadowColor = resolvedShadowColor;
             ctx.shadowBlur = shBlurPx * shrink;
             ctx.shadowOffsetX = shOffPx * shrink;
             ctx.shadowOffsetY = shOffPx * shrink;
           }
-          ctx.strokeStyle = strokeColor;
+          ctx.strokeStyle = resolvedStrokeColor;
           ctx.lineWidth = strokePx;
           ctx.strokeText(str, x, y);
           // Clear shadow before filling so inner fill stays crisp
@@ -1317,7 +1333,7 @@ class MillitonApp {
           ctx.fillText(str, x, y);
         } else {
           if (shadow) {
-            ctx.shadowColor = shadowColor;
+            ctx.shadowColor = resolvedShadowColor;
             ctx.shadowBlur = shBlurPx * shrink;
             ctx.shadowOffsetX = shOffPx * shrink;
             ctx.shadowOffsetY = shOffPx * shrink;
@@ -1381,11 +1397,13 @@ class MillitonApp {
       const stOn = !isVec && this._textPrefs.stroke;
       if (textStrokeColor) textStrokeColor.classList.toggle('hidden', !stOn);
       if (textStrokeWidthWrap) textStrokeWidthWrap.classList.toggle('hidden', !stOn);
+      if (textStrokeOpWrap) textStrokeOpWrap.classList.toggle('hidden', !stOn);
 
       const shOn = !isVec && this._textPrefs.shadow;
       if (textShadowColor) textShadowColor.classList.toggle('hidden', !shOn);
       if (textShadowBlurWrap) textShadowBlurWrap.classList.toggle('hidden', !shOn);
       if (textShadowOffWrap) textShadowOffWrap.classList.toggle('hidden', !shOn);
+      if (textShadowOpWrap) textShadowOpWrap.classList.toggle('hidden', !shOn);
 
       textInput.style.fontFamily = isVec ? 'var(--font)' : fam;
       textInput.style.fontWeight = !isVec && this._textPrefs.bold ? 'bold' : 'normal';
@@ -1410,10 +1428,12 @@ class MillitonApp {
       stroke: !!this._textPrefs.stroke,
       strokeColor: this._textPrefs.strokeColor || '#000000',
       strokeWidth: this._textPrefs.strokeWidth ?? 3,
+      strokeOpacity: this._textPrefs.strokeOpacity ?? 100,
       shadow: !!this._textPrefs.shadow,
       shadowColor: this._textPrefs.shadowColor || '#000000',
       shadowBlur: this._textPrefs.shadowBlur ?? 4,
       shadowOffset: this._textPrefs.shadowOffset ?? 2,
+      shadowOpacity: this._textPrefs.shadowOpacity ?? 75,
     });
 
     const applyLiveTextEdit = () => {
@@ -1434,10 +1454,12 @@ class MillitonApp {
         stroke: meta.stroke,
         strokeColor: meta.strokeColor,
         strokeWidth: meta.strokeWidth,
+        strokeOpacity: meta.strokeOpacity,
         shadow: meta.shadow,
         shadowColor: meta.shadowColor,
         shadowBlur: meta.shadowBlur,
         shadowOffset: meta.shadowOffset,
+        shadowOpacity: meta.shadowOpacity,
       });
 
       const token = ++this._textRenderToken;
@@ -1578,10 +1600,12 @@ class MillitonApp {
       this._textPrefs.stroke = !!m.stroke;
       this._textPrefs.strokeColor = m.strokeColor || '#000000';
       this._textPrefs.strokeWidth = m.strokeWidth ?? 3;
+      this._textPrefs.strokeOpacity = m.strokeOpacity ?? 100;
       this._textPrefs.shadow = !!m.shadow;
       this._textPrefs.shadowColor = m.shadowColor || '#000000';
       this._textPrefs.shadowBlur = m.shadowBlur ?? 4;
       this._textPrefs.shadowOffset = m.shadowOffset ?? 2;
+      this._textPrefs.shadowOpacity = m.shadowOpacity ?? 75;
 
       textBoldBtn.classList.toggle('active', this._textPrefs.bold);
       textItalicBtn.classList.toggle('active', this._textPrefs.italic);
@@ -1592,10 +1616,12 @@ class MillitonApp {
       if (textStrokeChk) textStrokeChk.checked = this._textPrefs.stroke;
       if (textStrokeColor) textStrokeColor.value = this._textPrefs.strokeColor;
       if (textStrokeWidth) textStrokeWidth.value = String(this._textPrefs.strokeWidth);
+      if (textStrokeOpacity) textStrokeOpacity.value = String(this._textPrefs.strokeOpacity);
       if (textShadowChk) textShadowChk.checked = this._textPrefs.shadow;
       if (textShadowColor) textShadowColor.value = this._textPrefs.shadowColor;
       if (textShadowBlur) textShadowBlur.value = String(this._textPrefs.shadowBlur);
       if (textShadowOffset) textShadowOffset.value = String(this._textPrefs.shadowOffset);
+      if (textShadowOpacity) textShadowOpacity.value = String(this._textPrefs.shadowOpacity);
 
       syncTextControlsUI();
       if (textPanel) {
@@ -1789,6 +1815,12 @@ class MillitonApp {
         applyLiveTextEdit();
       });
     }
+    if (textStrokeOpacity) {
+      textStrokeOpacity.addEventListener('input', () => {
+        this._textPrefs.strokeOpacity = Math.max(5, Math.min(100, parseFloat(textStrokeOpacity.value) || 100));
+        applyLiveTextEdit();
+      });
+    }
     if (textShadowChk) {
       textShadowChk.addEventListener('change', () => {
         this._textPrefs.shadow = textShadowChk.checked;
@@ -1811,6 +1843,12 @@ class MillitonApp {
     if (textShadowOffset) {
       textShadowOffset.addEventListener('input', () => {
         this._textPrefs.shadowOffset = Math.max(0, Math.min(24, parseFloat(textShadowOffset.value) || 0));
+        applyLiveTextEdit();
+      });
+    }
+    if (textShadowOpacity) {
+      textShadowOpacity.addEventListener('input', () => {
+        this._textPrefs.shadowOpacity = Math.max(5, Math.min(100, parseFloat(textShadowOpacity.value) || 75));
         applyLiveTextEdit();
       });
     }
