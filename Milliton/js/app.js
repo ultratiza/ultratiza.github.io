@@ -27,7 +27,7 @@ import {
 } from './shapes.js?v=20261226j';
 import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js?v=20261226d';
-import { t, getShapeLabel } from './i18n.js?v=20261226k';
+import { t, getShapeLabel } from './i18n.js?v=20261226m';
 import { ToolbarManager } from './toolbar.js?v=20261226f';
 import {
   generateBattleGridPaths,
@@ -964,6 +964,25 @@ class MillitonApp {
     aboutModal.addEventListener('click', (e) => {
       if (e.target === aboutModal) aboutModal.classList.add('hidden');
     });
+    const copyEmailBtn = document.getElementById('btn-copy-feedback-email');
+    if (copyEmailBtn) {
+      copyEmailBtn.addEventListener('click', async () => {
+        const email = 'ultratiza@gmail.com';
+        try {
+          await navigator.clipboard.writeText(email);
+        } catch {
+          const ta = document.createElement('textarea');
+          ta.value = email;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand('copy'); } catch {}
+          document.body.removeChild(ta);
+        }
+        this.setStatus(t('about_email_copied'));
+      });
+    }
 
     // Inline Text tool input (real fonts as crisp supersampled image layer + optional native .mlt vector font)
     const textOverlay = document.getElementById('text-tool-overlay');
