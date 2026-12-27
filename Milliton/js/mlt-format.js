@@ -628,6 +628,7 @@ export function buildMillitonExtension(layers) {
       visible: l.visible,
       alpha: l.alpha,
       locked: !!l.locked,
+      linked: !!l.linked,
       parentId: l.parentId ?? null,
       attachedLayerId: l.attachedLayerId ?? null,
       textMeta: l.textMeta || null,
@@ -652,6 +653,7 @@ export function buildMillitonExtension(layers) {
       visible: l.visible,
       alpha: l.alpha,
       locked: !!l.locked,
+      linked: !!l.linked,
       collapsed: !!l.collapsed,
       parentId: l.parentId ?? null,
     }));

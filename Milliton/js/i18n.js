@@ -124,6 +124,9 @@ export const TRANSLATIONS = {
     // Layers
     btn_group: 'Agrupar',
     btn_ungroup: 'Sacar',
+    btn_merge_down: 'Combinar abajo',
+    tip_merge_down: 'Combinar hacia abajo (o unir capas/grupos seleccionados)',
+    tip_link_layer: 'Encadenar capa (transformar junto a otras capas encadenadas)',
     btn_sel_canvas: 'Sel. lienzo',
 
     // Selection bar
@@ -315,6 +318,9 @@ export const TRANSLATIONS = {
 
     btn_group: 'Group',
     btn_ungroup: 'Ungroup',
+    btn_merge_down: 'Merge down',
+    tip_merge_down: 'Merge layer down (or merge selected layers/groups)',
+    tip_link_layer: 'Link layer (transform together with other linked layers)',
     btn_sel_canvas: 'Sel. canvas',
 
     lbl_ratio: 'Ratio',
@@ -502,6 +508,9 @@ export const TRANSLATIONS = {
 
     btn_group: 'Agrupar',
     btn_ungroup: 'Desagrupar',
+    btn_merge_down: 'Mesclar abaixo',
+    tip_merge_down: 'Mesclar para baixo (ou unir camadas/grupos selecionados)',
+    tip_link_layer: 'Vincular camada (transformar junto com outras vinculadas)',
     btn_sel_canvas: 'Sel. tela',
 
     lbl_ratio: 'Proporção',

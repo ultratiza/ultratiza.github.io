@@ -101,6 +101,10 @@ export class PanelManager {
           const onUp = () => {
             window.removeEventListener('pointermove', onMove);
             window.removeEventListener('pointerup', onUp);
+            if (panel.id === 'panel-tools') {
+              panel.dataset.userResized = '1';
+              this.updateToolsScrollFade();
+            }
             this.saveLayout();
           };
 
@@ -141,6 +145,34 @@ export class PanelManager {
     });
 
     document.getElementById('btn-reset-layout')?.addEventListener('click', () => this.resetLayout());
+    this.bindToolsScrollIndicator();
+  }
+
+  updateToolsScrollFade() {
+    const panel = document.getElementById('panel-tools');
+    const body = document.getElementById('tools-container');
+    if (!panel || !body) return;
+    const hasMore = body.scrollHeight - body.scrollTop - body.clientHeight > 4;
+    panel.classList.toggle('has-scroll-bottom', hasMore);
+  }
+
+  bindToolsScrollIndicator() {
+    const panel = document.getElementById('panel-tools');
+    const body = document.getElementById('tools-container');
+    if (!panel || !body) return;
+    let scrollTimer = null;
+    body.addEventListener('scroll', () => {
+      body.classList.add('is-scrolling');
+      this.updateToolsScrollFade();
+      if (scrollTimer) clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(() => body.classList.remove('is-scrolling'), 650);
+    }, { passive: true });
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => this.updateToolsScrollFade());
+      ro.observe(body);
+      ro.observe(panel);
+    }
+    requestAnimationFrame(() => this.updateToolsScrollFade());
   }
 
   bindMenubarDropdowns() {
@@ -171,6 +203,7 @@ export class PanelManager {
         top: p.style.top,
         width: p.style.width,
         height: p.style.height,
+        userResized: p.dataset.userResized === '1',
         hidden: p.classList.contains('hidden'),
         collapsed: p.classList.contains('collapsed'),
       };
@@ -190,8 +223,19 @@ export class PanelManager {
         if (s.left) p.style.left = s.left;
         if (s.right) p.style.right = s.right;
         if (s.top) p.style.top = s.top;
-        if (s.width) p.style.width = s.width;
-        if (s.height) p.style.height = s.height;
+        if (p.id === 'panel-tools') {
+          // Keep tools panel auto-sized to fit all tools unless the user explicitly resized it
+          if (s.userResized && s.height) {
+            p.style.height = s.height;
+            p.dataset.userResized = '1';
+          } else {
+            p.style.height = 'auto';
+          }
+          if (s.width && parseInt(s.width, 10) >= 52) p.style.width = s.width;
+        } else {
+          if (s.width) p.style.width = s.width;
+          if (s.height) p.style.height = s.height;
+        }
         p.classList.toggle('hidden', !!s.hidden);
         p.classList.toggle('collapsed', !!s.collapsed);
       }

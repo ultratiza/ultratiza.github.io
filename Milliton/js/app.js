@@ -6,7 +6,7 @@ import {
   MILTON_DEFAULT_SCALE,
   StrokeFlag,
   LayerFlags,
-} from './mlt-format.js?v=20261227b';
+} from './mlt-format.js?v=20261227c';
 import {
   CanvasRenderer,
   canvasToScreen,
@@ -26,8 +26,8 @@ import {
   renderShapeSvg,
 } from './shapes.js?v=20261226j';
 import { ShapeEditorModal } from './shape-editor.js';
-import { PanelManager } from './panels.js?v=20261226d';
-import { t, getShapeLabel } from './i18n.js?v=20261227b';
+import { PanelManager } from './panels.js?v=20261227c';
+import { t, getShapeLabel } from './i18n.js?v=20261227c';
 import { ToolbarManager } from './toolbar.js?v=20261226n';
 import {
   generateBattleGridPaths,
@@ -41,6 +41,7 @@ const SVG_ICONS = {
   eyeOff: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>',
   lockOn: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
   lockOff: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>',
+  link: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
   up: '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 6.5L5 3.5L8 6.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>',
   down: '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5L5 6.5L8 3.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>',
   close: '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.4"/></svg>',
@@ -1692,12 +1693,17 @@ class MillitonApp {
         return;
       }
 
-      // Real font: already live on canvas; just finalize current edit session & release focus
+      // Real font: ensure latest text is created, then finish editing, deselect and close panel
       if (val && val.trim() && this._editingTextLayerId == null) {
         applyLiveTextEdit();
       }
+      this._editingTextLayerId = null;
       this._textEditHistoryId = null;
+      this.state.selection = null;
+      this.updateSelectionBar();
+      if (textPanel) textPanel.classList.add('hidden');
       textInput.blur();
+      this.requestRender(true);
     };
 
     if (textNewLayerChk) {
@@ -2054,6 +2060,7 @@ class MillitonApp {
     });
     document.getElementById('btn-group-selected').addEventListener('click', () => this.groupSelectedLayers());
     document.getElementById('btn-ungroup-selected').addEventListener('click', () => this.ungroupSelectedLayers());
+    document.getElementById('btn-merge-down')?.addEventListener('click', () => this.mergeLayerDown());
     document.getElementById('btn-select-layers-canvas').addEventListener('click', () => this.selectSelectedLayersOnCanvas());
   }
 
@@ -2533,6 +2540,22 @@ class MillitonApp {
     return false;
   }
 
+  isLayerEffectivelyLinked(layer) {
+    if (!layer) return false;
+    if (layer.linked) return true;
+    if (layer.attachedLayerId != null) {
+      const owner = this.getLayerById(layer.attachedLayerId);
+      if (owner && this.isLayerEffectivelyLinked(owner)) return true;
+    }
+    let cur = layer.parentId != null ? this.getLayerById(layer.parentId) : null;
+    let guard = 0;
+    while (cur && guard++ < 12) {
+      if (cur.linked) return true;
+      cur = cur.parentId != null ? this.getLayerById(cur.parentId) : null;
+    }
+    return false;
+  }
+
   isDescendant(candidateId, ancestorId) {
     if (candidateId === ancestorId) return true;
     let cur = this.getLayerById(candidateId);
@@ -2661,6 +2684,152 @@ class MillitonApp {
     this.renderLayersList();
     this.requestRender(true);
     this.setStatus('Capas sacadas del grupo.');
+  }
+
+  mergeLayerDown() {
+    const mergeTwoIntoLower = (upper, lower) => {
+      if (!upper || !lower || upper.id === lower.id) return lower;
+      // Case 1: Vector into Vector
+      if (upper.type === 'vector' && lower.type === 'vector') {
+        const upAlpha = upper.alpha ?? 1;
+        for (const s of upper.strokes || []) {
+          if (upAlpha < 0.999) {
+            const c = s.brush.color;
+            s.brush.color = [c[0] * upAlpha, c[1] * upAlpha, c[2] * upAlpha, c[3] * upAlpha];
+            s.brush.alpha = (s.brush.alpha ?? 1) * upAlpha;
+          }
+          s.layerId = lower.id;
+          lower.strokes.push(s);
+        }
+        for (const l of this.state.layers) {
+          if (l.attachedLayerId === upper.id) {
+            l.attachedLayerId = lower.id;
+            l.parentId = lower.parentId ?? null;
+          }
+        }
+        this.state.layers = this.state.layers.filter((l) => l.id !== upper.id);
+        return lower;
+      }
+      // Case 2: Image/Text into Vector or Image -> attach non-destructively into lower layer
+      if (upper.type === 'image') {
+        upper.attachedLayerId = lower.id;
+        upper.parentId = lower.parentId ?? null;
+        for (const l of this.state.layers) {
+          if (l.attachedLayerId === upper.id) {
+            l.attachedLayerId = lower.id;
+            l.parentId = lower.parentId ?? null;
+          }
+        }
+        return lower;
+      }
+      // Case 3: Vector over Image -> attach lower image under upper vector so vectors stay native
+      if (upper.type === 'vector' && lower.type === 'image') {
+        lower.attachedLayerId = upper.id;
+        lower.parentId = upper.parentId ?? null;
+        for (const l of this.state.layers) {
+          if (l.attachedLayerId === lower.id) {
+            l.attachedLayerId = upper.id;
+            l.parentId = upper.parentId ?? null;
+          }
+        }
+        upper.name = lower.name;
+        return upper;
+      }
+      return lower;
+    };
+
+    const selIds = Array.from(this.state.selectedLayerIds || []).filter((id) => this.getLayerById(id));
+    const active = this.getActiveLayer();
+
+    // Case A: Multiple layers/groups selected -> merge all selected into one layer
+    if (selIds.length >= 2) {
+      const leafIds = this.getExpandedLeafLayerIds(new Set(selIds));
+      const leaves = this.state.layers.filter((l) => leafIds.has(l.id) && l.attachedLayerId == null && l.type !== 'group');
+      if (leaves.length < 2) {
+        this.setStatus('Selecciona al menos 2 capas para combinar.');
+        return;
+      }
+      this.pushHistory();
+      // Prefer lowest vector layer as merge target if available
+      let target = leaves.find((l) => l.type === 'vector') || leaves[0];
+      for (const l of leaves) {
+        if (l.id === target.id) continue;
+        target = mergeTwoIntoLower(l, target);
+      }
+      // Remove any selected groups that became empty
+      for (const sid of selIds) {
+        const g = this.getLayerById(sid);
+        if (g && g.type === 'group') {
+          const hasChildren = this.state.layers.some((x) => x.parentId === g.id && x.attachedLayerId == null);
+          if (!hasChildren) this.state.layers = this.state.layers.filter((x) => x.id !== g.id);
+        }
+      }
+      this.state.activeLayerId = target.id;
+      this.state.selectedLayerIds = new Set([target.id]);
+      this.state.selection = null;
+      this.updateSelectionBar();
+      this.renderLayersList();
+      this.requestRender(true);
+      this.setStatus(`Capas combinadas en "${target.name}".`);
+      return;
+    }
+
+    if (!active) return;
+
+    // Case B: Single Group selected -> flatten/merge group into a single layer
+    if (active.type === 'group') {
+      const leafIds = this.getExpandedLeafLayerIds(new Set([active.id]));
+      const leaves = this.state.layers.filter((l) => leafIds.has(l.id) && l.attachedLayerId == null && l.type !== 'group');
+      if (leaves.length === 0) {
+        this.setStatus('El grupo está vacío.');
+        return;
+      }
+      this.pushHistory();
+      let target = leaves.find((l) => l.type === 'vector') || leaves[0];
+      for (const l of leaves) {
+        if (l.id === target.id) continue;
+        target = mergeTwoIntoLower(l, target);
+      }
+      target.parentId = active.parentId ?? null;
+      target.name = active.name;
+      // Remove nested sub-groups & active group
+      const groupsToRemove = new Set([active.id]);
+      for (const l of this.state.layers) {
+        if (l.type === 'group' && this.isDescendant(l.id, active.id)) groupsToRemove.add(l.id);
+      }
+      this.state.layers = this.state.layers.filter((l) => !groupsToRemove.has(l.id));
+      this.state.activeLayerId = target.id;
+      this.state.selectedLayerIds = new Set([target.id]);
+      this.state.selection = null;
+      this.updateSelectionBar();
+      this.renderLayersList();
+      this.requestRender(true);
+      this.setStatus(`Grupo combinado en "${target.name}".`);
+      return;
+    }
+
+    // Case C: Single layer selected -> merge down into the layer immediately below it
+    const idx = this.state.layers.indexOf(active);
+    let below = null;
+    for (let k = idx - 1; k >= 0; k--) {
+      const cand = this.state.layers[k];
+      if (cand.attachedLayerId != null || cand.type === 'group') continue;
+      below = cand;
+      break;
+    }
+    if (!below) {
+      this.setStatus('No hay una capa debajo para combinar.');
+      return;
+    }
+    this.pushHistory();
+    const result = mergeTwoIntoLower(active, below);
+    this.state.activeLayerId = result.id;
+    this.state.selectedLayerIds = new Set([result.id]);
+    this.state.selection = null;
+    this.updateSelectionBar();
+    this.renderLayersList();
+    this.requestRender(true);
+    this.setStatus(`Combinado hacia abajo en "${result.name}".`);
   }
 
   selectSelectedLayersOnCanvas() {
@@ -2965,6 +3134,15 @@ class MillitonApp {
         }
       });
 
+      const linkBtn = document.createElement('button');
+      linkBtn.className = `icon-btn ${layer.linked ? 'active-flag' : ''}`;
+      linkBtn.innerHTML = SVG_ICONS.link;
+      linkBtn.title = t('tip_link_layer');
+      linkBtn.addEventListener('click', () => {
+        layer.linked = !layer.linked;
+        this.renderLayersList();
+      });
+
       const lockBtn = document.createElement('button');
       lockBtn.className = `icon-btn ${layer.locked ? 'active-flag' : ''}`;
       lockBtn.innerHTML = layer.locked ? SVG_ICONS.lockOn : SVG_ICONS.lockOff;
@@ -3050,7 +3228,7 @@ class MillitonApp {
         this.requestRender(true);
       });
 
-      top.append(eyeBtn, badge, nameEl, lockBtn, upBtn, downBtn, delBtn);
+      top.append(eyeBtn, badge, nameEl, linkBtn, lockBtn, upBtn, downBtn, delBtn);
 
       const bottom = document.createElement('div');
       bottom.className = 'layer-bottom';
@@ -4502,6 +4680,33 @@ class MillitonApp {
     this.pointerMode = 'transform';
     const b = { ...this.state.selection.bounds };
     const { strokes, imageLayers } = this.getSelectedObjects();
+
+    // If any selected object belongs to a linked layer/group, transform all other linked layers together!
+    const hasLinked =
+      strokes.some(({ layer }) => this.isLayerEffectivelyLinked(layer)) ||
+      imageLayers.some((imgL) => this.isLayerEffectivelyLinked(imgL));
+    if (hasLinked) {
+      const seenStrokeIds = new Set(strokes.map(({ stroke }) => stroke.id));
+      const seenImgIds = new Set(imageLayers.map((l) => l.id));
+      for (const l of this.state.layers) {
+        if (l.type === 'group') continue;
+        if (!this.isLayerEffectivelyLinked(l)) continue;
+        if (!this.isLayerEffectivelyVisible(l) || this.isLayerEffectivelyLocked(l)) continue;
+        if (l.type === 'image') {
+          if (!seenImgIds.has(l.id)) {
+            seenImgIds.add(l.id);
+            imageLayers.push(l);
+          }
+        } else if (l.type === 'vector') {
+          for (const s of l.strokes || []) {
+            if (!seenStrokeIds.has(s.id)) {
+              seenStrokeIds.add(s.id);
+              strokes.push({ layer: l, stroke: s });
+            }
+          }
+        }
+      }
+    }
 
     this.transformCtx = {
       handleId,
