@@ -1,10 +1,16 @@
 // Milliton - Photoshop-style Grouped Flyout Toolbar & Customizer
 
-import { t } from './i18n.js?v=20261226f';
+import { t } from './i18n.js?v=20261227f';
 
 const TOOLBAR_KEY = 'milliton_toolbar_v1';
 
 export const TOOL_DEFS = {
+  pointer: {
+    id: 'pointer',
+    key: 'V',
+    titleKey: 'tool_pointer',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l14 9-6.5 1.8L9.5 21 5 3Z"/></svg>',
+  },
   brush: {
     id: 'brush',
     key: 'B',
@@ -98,6 +104,7 @@ const DEFAULT_CONFIG = {
 };
 
 const DEFAULT_SLOTS = [
+  ['pointer'],
   ['brush'],
   ['eraser'],
   ['select-rect', 'select-lasso', 'select-crop'],

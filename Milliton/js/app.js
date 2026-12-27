@@ -27,8 +27,8 @@ import {
 } from './shapes.js?v=20261226j';
 import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js?v=20261227c';
-import { t, getShapeLabel } from './i18n.js?v=20261227e';
-import { ToolbarManager } from './toolbar.js?v=20261226n';
+import { t, getShapeLabel } from './i18n.js?v=20261227f';
+import { ToolbarManager } from './toolbar.js?v=20261227f';
 import {
   generateBattleGridPaths,
   drawExportBattleGrid,
@@ -2206,7 +2206,7 @@ class MillitonApp {
 
     if (tool === 'pan') this.canvasEl.style.cursor = 'grab';
     else if (tool === 'eyedropper') this.canvasEl.style.cursor = 'copy';
-    else if (tool === 'select-rect' || tool === 'select-lasso') this.canvasEl.style.cursor = 'default';
+    else if (tool === 'pointer' || tool === 'select-rect' || tool === 'select-lasso') this.canvasEl.style.cursor = 'default';
     else this.canvasEl.style.cursor = 'crosshair';
 
     this.syncQuickSliders();
@@ -2220,6 +2220,7 @@ class MillitonApp {
         {
           title: 'Herramientas',
           items: [
+            ['V', 'Puntero (ir a capa / rotar solapadas)'],
             ['B / E / I', 'Pincel / Borrador / Cuentagotas'],
             ['S / K', 'Selección rect. / Lazo (capa actual)'],
             ['C', 'Recorte / Snap (todas las capas)'],
@@ -2268,6 +2269,7 @@ class MillitonApp {
         {
           title: 'Tools',
           items: [
+            ['V', 'Pointer (pick layer / cycle overlapping)'],
             ['B / E / I', 'Brush / Eraser / Eyedropper'],
             ['S / K', 'Rect / Lasso select (active layer)'],
             ['C', 'Crop / Snap (all layers)'],
@@ -2316,6 +2318,7 @@ class MillitonApp {
         {
           title: 'Ferramentas',
           items: [
+            ['V', 'Ponteiro (ir para camada / alternar sobrepostas)'],
             ['B / E / I', 'Pincel / Borracha / Conta-gotas'],
             ['S / K', 'Seleção ret. / Laço (camada atual)'],
             ['C', 'Recorte / Snap (todas as camadas)'],
@@ -3502,6 +3505,12 @@ class MillitonApp {
 
     if (e.button !== 0) return;
 
+    // Pointer tool (V): jump directly to clicked vector/image layer; repeat clicks cycle overlapping layers!
+    if (this.state.tool === 'pointer') {
+      this.pickLayerAt(sx, sy, cx, cy);
+      return;
+    }
+
     // Bucket fill (F)
     if (this.state.tool === 'bucket') {
       this.bucketFillAt(sx, sy);
@@ -4237,6 +4246,112 @@ class MillitonApp {
    * Paint Bucket flood-fill: samples the rendered scene at 1x CSS resolution,
    * flood-fills the contiguous region around (sx, sy), and emits native Milton scanline vector strokes.
    */
+  pickLayerAt(sx, sy, cx, cy) {
+    const distToSegment = (px, py, x1, y1, x2, y2) => {
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const len2 = dx * dx + dy * dy;
+      if (len2 <= 1e-6) return Math.hypot(px - x1, py - y1);
+      const tt = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / len2));
+      return Math.hypot(px - (x1 + tt * dx), py - (y1 + tt * dy));
+    };
+
+    const hits = [];
+    const seenLayerIds = new Set();
+    const minTol = this.state.view.scale * 10;
+
+    // Scan topmost-to-bottommost visible layers
+    for (let i = this.state.layers.length - 1; i >= 0; i--) {
+      const layer = this.state.layers[i];
+      if (layer.type === 'group') continue;
+      if (!this.isLayerEffectivelyVisible(layer)) continue;
+
+      let hit = false;
+      if (layer.type === 'image') {
+        const b = getImageLayerBounds(layer);
+        if (cx >= b.minX && cx <= b.maxX && cy >= b.minY && cy <= b.maxY) {
+          hit = true;
+        }
+      } else if (layer.type === 'vector') {
+        for (const s of layer.strokes || []) {
+          if (!s._bounds) s._bounds = getStrokeBounds(s);
+          const tol = Math.max(s.brush?.radius || 0, minTol);
+          const b = s._bounds;
+          if (cx < b.minX - tol || cx > b.maxX + tol || cy < b.minY - tol || cy > b.maxY + tol) continue;
+          const pts = s.points;
+          if (!pts || pts.length === 0) continue;
+          if (pts.length === 1) {
+            if (Math.hypot(cx - pts[0][0], cy - pts[0][1]) <= tol) { hit = true; break; }
+          } else {
+            for (let j = 1; j < pts.length; j++) {
+              if (distToSegment(cx, cy, pts[j - 1][0], pts[j - 1][1], pts[j][0], pts[j][1]) <= tol) {
+                hit = true;
+                break;
+              }
+            }
+            if (hit) break;
+          }
+        }
+      }
+
+      if (hit) {
+        // Resolve attached text/image back to its visible owner layer in the Layers panel
+        const owner = layer.attachedLayerId != null ? (this.getLayerById(layer.attachedLayerId) || layer) : layer;
+        if (!seenLayerIds.has(owner.id)) {
+          seenLayerIds.add(owner.id);
+          hits.push(owner);
+        }
+      }
+    }
+
+    if (hits.length === 0) {
+      this._pointerPickState = null;
+      this.setStatus('No layer under cursor.');
+      return;
+    }
+
+    let nextIdx = 0;
+    const prev = this._pointerPickState;
+    if (
+      prev &&
+      Math.hypot(sx - prev.sx, sy - prev.sy) <= 12 &&
+      prev.hitIds.length === hits.length &&
+      prev.hitIds.every((id, k) => id === hits[k].id)
+    ) {
+      nextIdx = (prev.index + 1) % hits.length;
+    }
+
+    this._pointerPickState = {
+      sx,
+      sy,
+      hitIds: hits.map((l) => l.id),
+      index: nextIdx,
+    };
+
+    const picked = hits[nextIdx];
+    // Expand any collapsed ancestor groups so the picked layer is visible in the panel
+    let curParent = picked.parentId != null ? this.getLayerById(picked.parentId) : null;
+    let guard = 0;
+    while (curParent && guard++ < 12) {
+      curParent.collapsed = false;
+      curParent = curParent.parentId != null ? this.getLayerById(curParent.parentId) : null;
+    }
+
+    this.state.activeLayerId = picked.id;
+    this.state.selectedLayerIds = new Set([picked.id]);
+    this.renderLayersList();
+
+    // Scroll active layer into view in the Layers panel
+    const activeRow = document.querySelector('#layers-list .layer-row.active');
+    if (activeRow) activeRow.scrollIntoView({ block: 'nearest' });
+
+    if (hits.length > 1) {
+      this.setStatus(`Layer ${nextIdx + 1}/${hits.length}: "${picked.name}"`);
+    } else {
+      this.setStatus(`Layer: "${picked.name}"`);
+    }
+  }
+
   bucketFillAt(sx, sy) {
     const w = this.renderer.width;
     const h = this.renderer.height;
@@ -5213,7 +5328,8 @@ class MillitonApp {
       }
 
       const k = e.key.toLowerCase();
-      if (k === 'b') this.setTool('brush');
+      if (k === 'v') this.setTool('pointer');
+      else if (k === 'b') this.setTool('brush');
       else if (k === 'e') this.setTool('eraser');
       else if (k === 'i') this.setTool('eyedropper');
       else if (k === 'l') {

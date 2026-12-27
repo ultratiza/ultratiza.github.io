@@ -54,6 +54,7 @@ export const TRANSLATIONS = {
     panel_selection: 'Selección',
 
     // Tools tooltips
+    tool_pointer: 'Puntero — Seleccionar capa (V)',
     tool_brush: 'Pincel (B)',
     tool_eraser: 'Borrador (E)',
     tool_select_rect: 'Selección rectangular — capa/grupo actual (S)',
@@ -253,6 +254,7 @@ export const TRANSLATIONS = {
     panel_layers: 'Layers',
     panel_selection: 'Selection',
 
+    tool_pointer: 'Pointer — Pick layer (V)',
     tool_brush: 'Brush (B)',
     tool_eraser: 'Eraser (E)',
     tool_select_rect: 'Rectangle select — active layer/group (S)',
@@ -444,6 +446,7 @@ export const TRANSLATIONS = {
     panel_layers: 'Camadas',
     panel_selection: 'Seleção',
 
+    tool_pointer: 'Ponteiro — Selecionar camada (V)',
     tool_brush: 'Pincel (B)',
     tool_eraser: 'Borracha (E)',
     tool_select_rect: 'Seleção retangular — camada/grupo atual (S)',
