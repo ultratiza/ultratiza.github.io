@@ -13,7 +13,7 @@ import {
   screenToCanvas,
   getStrokeBounds,
   getImageLayerBounds,
-} from './renderer.js?v=20261227z';
+} from './renderer.js?v=20261227aa';
 import {
   getAllShapes,
   findShapeById,
@@ -29,7 +29,7 @@ import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js?v=20261227c';
 import { t, getShapeLabel } from './i18n.js?v=20261227u';
 import { ToolbarManager } from './toolbar.js?v=20261227s';
-import { getAllBrushes, renderBrushPreviewIcon } from './brushes.js?v=20261227s';
+import { getAllBrushes, renderBrushPreviewIcon } from './brushes.js?v=20261227aa';
 import { BrushEditorModal } from './brush-editor.js?v=20261227s';
 import {
   generateBattleGridPaths,
@@ -422,8 +422,10 @@ class MillitonApp {
     this.maxHistory = 1000; // Copy-on-write structural sharing -> virtually unlimited undo with zero lag
     this.autoSaveWorker = null;
     this._autoSaveToken = 0;
+    this._workerSyncedStrokeKeys = new Set();
+    this._workerSyncedImageKeys = new Set();
     try {
-      this.autoSaveWorker = new Worker(new URL('./autosave-worker.js?v=20261227t', import.meta.url), { type: 'module' });
+      this.autoSaveWorker = new Worker(new URL('./autosave-worker.js?v=20261227aa', import.meta.url), { type: 'module' });
     } catch {
       this.autoSaveWorker = null;
     }
@@ -537,11 +539,19 @@ class MillitonApp {
     this.autoSaveTimer = setTimeout(() => {
       this.autoSaveTimer = null;
       if (window.requestIdleCallback) {
-        window.requestIdleCallback(() => this.saveTempStateToIdb(), { timeout: 2000 });
+        window.requestIdleCallback(() => this.saveTempStateToIdb(), { timeout: 3000 });
       } else {
         this.saveTempStateToIdb();
       }
-    }, 1200);
+    }, 3000);
+  }
+
+  resetAutoSaveWorkerCache() {
+    this._workerSyncedStrokeKeys.clear();
+    this._workerSyncedImageKeys.clear();
+    if (this.autoSaveWorker) {
+      try { this.autoSaveWorker.postMessage({ type: 'reset-cache' }); } catch {}
+    }
   }
 
   saveTempStateToIdb() {
@@ -549,6 +559,105 @@ class MillitonApp {
     if (this.pointerMode) return; // Never interrupt active drawing/dragging
     try {
       const saveImages = this.settings.saveImages;
+
+      // Offload .mlt serialization + deduplicated Undo/Redo + IndexedDB write to background Web Worker.
+      // Send ONLY incremental delta strokes & images so postMessage structuredClone takes <1ms even on 50MB maps!
+      if (this.autoSaveWorker) {
+        const newStrokes = [];
+        const newImages = [];
+        const syncedS = this._workerSyncedStrokeKeys;
+        const syncedI = this._workerSyncedImageKeys;
+
+        const keyStroke = (s) => {
+          const n = s.points ? s.points.length : 0;
+          const p0 = n > 0 ? s.points[0] : [0, 0];
+          const pLast = n > 0 ? s.points[n - 1] : [0, 0];
+          const c = s.brush?.color || [0, 0, 0, 1];
+          const k = `${s.id}|${s.layerId}|${n}|${p0[0]}|${p0[1]}|${pLast[0]}|${pLast[1]}|${s.brush?.radius}|${s.brushPreset || ''}|${c[0]}|${c[1]}|${c[2]}|${c[3]}`;
+          if (!syncedS.has(k)) {
+            syncedS.add(k);
+            newStrokes.push([k, {
+              id: s.id,
+              flags: s.flags,
+              layerId: s.layerId,
+              brush: s.brush,
+              brushPreset: s.brushPreset,
+              points: s.points,
+              pressures: s.pressures,
+            }]);
+          }
+          return k;
+        };
+
+        const keyImage = (l) => {
+          const url = l.dataUrl || '';
+          const k = `${l.id}|${url.length}|${url.slice(-24)}`;
+          if (!syncedI.has(k)) {
+            syncedI.add(k);
+            newImages.push([k, url]);
+          }
+          return k;
+        };
+
+        const packLayerMeta = (l) => {
+          if (l.type === 'image') {
+            const { _img, dataUrl, ...rest } = l;
+            return { ...rest, imageKey: keyImage(l) };
+          }
+          if (l.type === 'group') return { ...l };
+          return {
+            id: l.id,
+            type: l.type,
+            name: l.name,
+            visible: l.visible,
+            flags: l.flags,
+            alpha: l.alpha,
+            locked: l.locked,
+            linked: l.linked,
+            parentId: l.parentId,
+            strokeKeys: (l.strokes || []).map(keyStroke),
+            effects: l.effects,
+          };
+        };
+
+        const docMeta = {
+          view: this.state.view,
+          layerGuid: this.nextLayerId,
+          layers: this.state.layers.map(packLayerMeta),
+          pickerRgb: hexToRgb01(this.state.color),
+          colorButtons: this.state.recentColors.map((hex) => [...hexToRgb01(hex), 1.0]),
+          brushes: [this.makeBrush(false), this.makeBrush(true), this.makeBrush(false)],
+          brushSizes: [this.state.brushSize, this.state.eraserSize, this.state.brushSize],
+          gridRows: 4,
+          gridColumns: 4,
+        };
+
+        const packSnapMeta = (snap) => ({
+          activeLayerId: snap.activeLayerId,
+          selectedLayerIds: snap.selectedLayerIds,
+          nextLayerId: snap.nextLayerId,
+          nextStrokeId: snap.nextStrokeId,
+          backgroundColor: snap.backgroundColor,
+          layers: (snap.layers || []).map(packLayerMeta),
+        });
+
+        this._autoSaveToken += 1;
+        this.autoSaveWorker.postMessage({
+          type: 'autosave',
+          token: this._autoSaveToken,
+          newStrokes,
+          newImages,
+          docMeta,
+          name: this.docName,
+          nativeFilePath: this.nativeFilePath || null,
+          saveImages,
+          zoomUnlocked: !!this.state.zoomUnlocked,
+          undoMetas: this.undoStack.slice(-MAX_PERSISTED_HISTORY).map(packSnapMeta),
+          redoMetas: this.redoStack.slice(-MAX_PERSISTED_HISTORY).map(packSnapMeta),
+        });
+        return;
+      }
+
       const doc = {
         view: this.state.view,
         layerGuid: this.nextLayerId,
@@ -579,23 +688,6 @@ class MillitonApp {
         gridRows: 4,
         gridColumns: 4,
       };
-
-      // Offload .mlt serialization + deduplicated Undo/Redo + IndexedDB write to background Web Worker -> 0 UI blocking!
-      if (this.autoSaveWorker) {
-        this._autoSaveToken += 1;
-        this.autoSaveWorker.postMessage({
-          type: 'autosave',
-          token: this._autoSaveToken,
-          doc,
-          name: this.docName,
-          nativeFilePath: this.nativeFilePath || null,
-          saveImages,
-          zoomUnlocked: !!this.state.zoomUnlocked,
-          undoSnaps: this.undoStack.slice(-MAX_PERSISTED_HISTORY),
-          redoSnaps: this.redoStack.slice(-MAX_PERSISTED_HISTORY),
-        });
-        return;
-      }
 
       const extData = (saveImages || this.state.zoomUnlocked)
         ? buildMillitonExtension(this.state.layers, { zoomUnlocked: !!this.state.zoomUnlocked })
@@ -785,6 +877,7 @@ class MillitonApp {
     document.getElementById('zoom-unlock-toast')?.classList.add('hidden');
     this.undoStack = [];
     this.redoStack = [];
+    this.resetAutoSaveWorkerCache();
     document.getElementById('doc-name').textContent = this.docName;
     document.getElementById('bg-color-input').value = '#ffffff';
     this.renderLayersList();
@@ -2938,13 +3031,16 @@ class MillitonApp {
     for (const b of all) {
       const btn = document.createElement('button');
       btn.type = 'button';
+      btn.dataset.brushId = b.id;
       btn.className = `brush-preset-btn${this.state.brushPreset === b.id ? ' active' : ''}`;
       const label = b.nameKey ? t(lang, b.nameKey) : b.name;
       btn.title = label;
       btn.innerHTML = `${renderBrushPreviewIcon(b)}<span>${label}</span>`;
       btn.addEventListener('click', () => {
         this.state.brushPreset = b.id;
-        this.renderBrushPresetsGrid();
+        grid.querySelectorAll('.brush-preset-btn').forEach((el) => {
+          el.classList.toggle('active', el.dataset.brushId === b.id);
+        });
         if (this.state.tool !== 'brush' && this.state.tool !== 'ruler' && this.state.tool !== 'symmetry') {
           this.setTool('brush');
         }
@@ -6654,6 +6750,7 @@ class MillitonApp {
     this.state.selection = null;
     this.undoStack = [];
     this.redoStack = [];
+    this.resetAutoSaveWorkerCache();
     this.updateSelectionBar();
     this.updateViewStatus();
     this.renderLayersList();

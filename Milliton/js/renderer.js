@@ -7,7 +7,7 @@
 // - Cached sceneCanvas + screen-space point LOD decimation for smooth 60 FPS on large maps
 
 import { StrokeFlag, LayerEffectType } from './mlt-format.js';
-import { findBrushById, mulberry32, getTintedTipCanvas } from './brushes.js?v=20261227s';
+import { findBrushById, mulberry32, getTintedTipCanvas, getBuiltinTipCanvas } from './brushes.js?v=20261227aa';
 
 export function canvasToScreen(view, cx, cy) {
   const dx = cx - view.panCenter[0];
@@ -857,93 +857,93 @@ export class CanvasRenderer {
     const rgbaCss = `rgba(${col.r},${col.g},${col.b},${finalAlpha})`;
     const nPts = screenPress.length;
 
-    const pad = Math.ceil(rawDiamPx) + 64;
+    const pad = Math.ceil(rawDiamPx * 1.4) + 64;
     const minX = -pad, minY = -pad, maxX = this.width + pad, maxY = this.height + pad;
 
     if (kind === 'dashed') {
       ctx.strokeStyle = rgbaCss;
       ctx.lineWidth = Math.max(0.9, rawDiamPx * (screenPress[0] || 1));
-      ctx.setLineDash([Math.max(4, rawDiamPx * 2.2), Math.max(4, rawDiamPx * 1.8)]);
+      ctx.setLineDash([Math.max(4, rawDiamPx * 2.0), Math.max(4, rawDiamPx * 1.6)]);
       this.strokeClippedPolyline(ctx, screenPts, minX, minY, maxX, maxY);
       ctx.setLineDash([]);
       return;
     }
 
-    if (kind === 'soft' || kind === 'watercolor') {
-      const sctx = this.strokeCtx;
-      sctx.save();
-      sctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-      sctx.clearRect(0, 0, this.width, this.height);
-      sctx.lineCap = 'round';
-      sctx.lineJoin = 'round';
-      sctx.strokeStyle = rgbCss;
-      sctx.shadowColor = rgbCss;
-      sctx.shadowBlur = Math.min(80, Math.max(2, rawDiamPx * (kind === 'soft' ? 0.65 : 0.3)));
-      sctx.lineWidth = Math.max(1, rawDiamPx * (kind === 'soft' ? 0.72 : 1.05));
-      this.strokeClippedPolyline(sctx, screenPts, minX, minY, maxX, maxY);
-      sctx.restore();
-      ctx.globalAlpha *= kind === 'watercolor' ? finalAlpha * 0.62 : finalAlpha;
-      ctx.drawImage(this.strokeCanvas, 0, 0, this.width, this.height);
-      return;
+    const spacing = Math.max(0.05, preset.spacing || 0.14);
+    const scatter = preset.scatter || 0;
+    const step = Math.max(1.2, rawDiamPx * spacing);
+    const rng = mulberry32((stroke.id || 1) * 2654435761);
+
+    // Pre-fetch tinted GPU tip canvases (128x128 procedural for built-ins, or uploaded SVG/PNG for custom)
+    let tipCanvas = null;
+    let tipVariants = null;
+    if (kind === 'custom' && preset.tipDataUrl) {
+      tipCanvas = getTintedTipCanvas(preset.tipDataUrl, rgbCss);
+    } else if (kind === 'spray') {
+      tipVariants = [
+        getBuiltinTipCanvas('spray', rgbCss, 0),
+        getBuiltinTipCanvas('spray', rgbCss, 1),
+        getBuiltinTipCanvas('spray', rgbCss, 2),
+        getBuiltinTipCanvas('spray', rgbCss, 3),
+      ];
+    } else if (kind === 'pencil' || kind === 'charcoal' || kind === 'watercolor') {
+      tipVariants = [
+        getBuiltinTipCanvas(kind, rgbCss, 0),
+        getBuiltinTipCanvas(kind, rgbCss, 1),
+      ];
+    } else {
+      tipCanvas = getBuiltinTipCanvas(kind, rgbCss, 0);
     }
 
-    const spacing = Math.max(0.08, preset.spacing || 0.2);
-    const scatter = preset.scatter || 0;
-    const step = Math.max(1.5, rawDiamPx * spacing);
-    const rng = mulberry32((stroke.id || 1) * 2654435761);
-    const tipCanvas = kind === 'custom' && preset.tipDataUrl ? getTintedTipCanvas(preset.tipDataUrl, rgbCss) : null;
+    // For watercolor & translucent flat calligraphy, composite into strokeCtx ONCE so overlapping stamps form a unified wash
+    const useOffscreenWash = kind === 'watercolor' || (kind === 'flat' && finalAlpha < 0.98);
+    const target = useOffscreenWash ? this.strokeCtx : ctx;
+    if (useOffscreenWash) {
+      target.save();
+      target.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      target.clearRect(0, 0, this.width, this.height);
+    }
 
-    ctx.fillStyle = rgbCss;
+    // Per-stamp flow / scale tuned per medium so each built-in brush feels authentic and responsive
+    const stampFlow =
+      kind === 'soft' ? Math.min(1, finalAlpha * 0.34)
+      : kind === 'watercolor' ? 0.42
+      : kind === 'pencil' ? finalAlpha * 0.64
+      : kind === 'charcoal' ? finalAlpha * 0.74
+      : kind === 'spray' ? finalAlpha * 0.82
+      : kind === 'flat' ? (useOffscreenWash ? 1.0 : finalAlpha)
+      : finalAlpha;
+
+    const diamMult =
+      kind === 'spray' ? 2.1
+      : kind === 'soft' ? 1.35
+      : kind === 'watercolor' ? 1.3
+      : kind === 'flat' ? 1.25
+      : kind === 'charcoal' ? 1.2
+      : 1.0;
+
+    const randomRotate = kind === 'pencil' || kind === 'charcoal' || kind === 'spray' || kind === 'watercolor';
+
     let carry = 0;
 
-    const stampAt = (x, y, diam, angle) => {
-      if (kind === 'custom' && tipCanvas) {
-        const ox = scatter > 0 ? (rng() - 0.5) * diam * scatter * 2 : 0;
-        const oy = scatter > 0 ? (rng() - 0.5) * diam * scatter * 2 : 0;
-        ctx.save();
-        ctx.globalAlpha = finalAlpha;
-        ctx.translate(x + ox, y + oy);
-        if (preset.angleFollow) ctx.rotate(angle);
-        ctx.drawImage(tipCanvas, -diam / 2, -diam / 2, diam, diam);
-        ctx.restore();
-        return;
+    const stampAt = (x, y, rawD, angle) => {
+      const tip = tipVariants ? tipVariants[(rng() * tipVariants.length) | 0] : tipCanvas;
+      if (!tip) return;
+      const d = Math.max(1.5, rawD * diamMult);
+      const ox = scatter > 0 ? (rng() - 0.5) * d * scatter * 2 : 0;
+      const oy = scatter > 0 ? (rng() - 0.5) * d * scatter * 2 : 0;
+      const rot = randomRotate ? rng() * Math.PI * 2 : (preset.angleFollow ? angle : 0);
+
+      target.save();
+      target.globalAlpha = stampFlow;
+      if (rot !== 0) {
+        target.translate(x + ox, y + oy);
+        target.rotate(rot);
+        target.drawImage(tip, -d / 2, -d / 2, d, d);
+      } else {
+        target.drawImage(tip, x + ox - d / 2, y + oy - d / 2, d, d);
       }
-      if (kind === 'flat') {
-        ctx.save();
-        ctx.globalAlpha = finalAlpha;
-        ctx.translate(x, y);
-        ctx.rotate((preset.angleDeg || -35) * (Math.PI / 180));
-        ctx.fillRect(-diam * 0.55, -Math.max(1, diam * 0.14), diam * 1.1, Math.max(2, diam * 0.28));
-        ctx.restore();
-        return;
-      }
-      if (kind === 'pencil' || kind === 'charcoal') {
-        const dots = kind === 'charcoal' ? 7 : 4;
-        const spread = diam * (kind === 'charcoal' ? 0.58 : 0.4);
-        for (let k = 0; k < dots; k++) {
-          const rx = (rng() - 0.5) * spread * 2;
-          const ry = (rng() - 0.5) * spread * 2;
-          const dr = Math.max(0.6, diam * (kind === 'charcoal' ? 0.14 + rng() * 0.22 : 0.12 + rng() * 0.16));
-          ctx.globalAlpha = finalAlpha * (0.32 + rng() * 0.55);
-          ctx.beginPath();
-          ctx.arc(x + rx, y + ry, dr, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        return;
-      }
-      if (kind === 'spray') {
-        const dots = Math.min(18, Math.max(5, Math.round(diam * 0.45)));
-        const maxR = Math.max(4, diam * 1.2);
-        for (let k = 0; k < dots; k++) {
-          const a = rng() * Math.PI * 2;
-          const rad = Math.sqrt(rng()) * maxR;
-          const dr = Math.max(0.6, 0.7 + rng() * Math.min(3.5, diam * 0.12));
-          ctx.globalAlpha = finalAlpha * (0.4 + rng() * 0.6);
-          ctx.beginPath();
-          ctx.arc(x + Math.cos(a) * rad, y + Math.sin(a) * rad, dr, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
+      target.restore();
     };
 
     if (screenPts[0] >= minX && screenPts[0] <= maxX && screenPts[1] >= minY && screenPts[1] <= maxY) {
@@ -973,6 +973,12 @@ export class CanvasRenderer {
         totalStamps++;
       }
       carry = segLen - (d - step);
+    }
+
+    if (useOffscreenWash) {
+      target.restore();
+      ctx.globalAlpha *= kind === 'watercolor' ? finalAlpha * 0.72 : finalAlpha;
+      ctx.drawImage(this.strokeCanvas, 0, 0, this.width, this.height);
     }
   }
 

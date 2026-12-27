@@ -1,8 +1,12 @@
-// Milliton - Background Web Worker for zero-lag .mlt serialization & deduplicated Undo/Redo persistence
+// Milliton - Background Web Worker for TRUE zero-lag incremental .mlt serialization & Undo/Redo persistence
 import { serializeMlt, buildMillitonExtension } from './mlt-format.js';
 
 const IDB_NAME = 'milliton_storage_v1';
 const IDB_STORE = 'kv';
+
+// Persistent worker-side caches so main thread ONLY sends newly created/edited strokes & images (~1KB per stroke!)
+const strokeCache = new Map(); // key -> stroke object
+const imageCache = new Map();  // key -> dataUrl string
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -27,27 +31,42 @@ async function saveRecord(record) {
   });
 }
 
-// Deduplicate strokes across all undo/redo snapshots so 25 history steps take ~KB instead of 25x full map size!
-function packHistoryWithPool(undoSnaps, redoSnaps) {
+function hydrateLayers(layerMetas) {
+  return (layerMetas || []).map((l) => {
+    if (l.type === 'vector') {
+      const strokes = [];
+      for (const k of l.strokeKeys || []) {
+        const s = strokeCache.get(k);
+        if (s) strokes.push(s);
+      }
+      const { strokeKeys, ...rest } = l;
+      return { ...rest, strokes };
+    }
+    if (l.type === 'image') {
+      const { imageKey, ...rest } = l;
+      return { ...rest, dataUrl: imageKey ? (imageCache.get(imageKey) || '') : (rest.dataUrl || '') };
+    }
+    return l;
+  });
+}
+
+function packHistoryFromMeta(undoMetas, redoMetas) {
   const strokePool = [];
   const keyToPoolIdx = new Map();
 
-  const internStroke = (s) => {
-    const n = s.points ? s.points.length : 0;
-    const p0 = n > 0 ? s.points[0] : [0, 0];
-    const pLast = n > 0 ? s.points[n - 1] : [0, 0];
-    const c = s.brush?.color || [0, 0, 0, 1];
-    // Fast content fingerprint so mutated strokes with same id get their own pool slot
-    const key = `${s.id}|${s.layerId}|${n}|${p0[0]}|${p0[1]}|${pLast[0]}|${pLast[1]}|${s.brush?.radius}|${c[0]}|${c[1]}|${c[2]}|${c[3]}`;
-    let idx = keyToPoolIdx.get(key);
+  const internKey = (k) => {
+    let idx = keyToPoolIdx.get(k);
     if (idx === undefined) {
+      const s = strokeCache.get(k);
+      if (!s) return -1;
       idx = strokePool.length;
-      keyToPoolIdx.set(key, idx);
+      keyToPoolIdx.set(k, idx);
       strokePool.push({
         id: s.id,
         flags: s.flags,
         layerId: s.layerId,
         brush: s.brush,
+        brushPreset: s.brushPreset,
         points: s.points,
         pressures: s.pressures,
       });
@@ -63,11 +82,17 @@ function packHistoryWithPool(undoSnaps, redoSnaps) {
     backgroundColor: snap.backgroundColor,
     layers: (snap.layers || []).map((l) => {
       if (l.type === 'vector') {
-        return {
-          ...l,
-          strokes: undefined,
-          strokeRefs: (l.strokes || []).map(internStroke),
-        };
+        const refs = [];
+        for (const k of l.strokeKeys || []) {
+          const idx = internKey(k);
+          if (idx >= 0) refs.push(idx);
+        }
+        const { strokeKeys, ...rest } = l;
+        return { ...rest, strokeRefs: refs };
+      }
+      if (l.type === 'image') {
+        const { imageKey, ...rest } = l;
+        return { ...rest, dataUrl: imageKey ? (imageCache.get(imageKey) || '') : (rest.dataUrl || '') };
       }
       return l;
     }),
@@ -75,19 +100,64 @@ function packHistoryWithPool(undoSnaps, redoSnaps) {
 
   return {
     strokePool,
-    undoPacked: (undoSnaps || []).map(packSnap),
-    redoPacked: (redoSnaps || []).map(packSnap),
+    undoPacked: (undoMetas || []).map(packSnap),
+    redoPacked: (redoMetas || []).map(packSnap),
   };
 }
 
+let latestToken = 0;
+
 self.onmessage = async (e) => {
   const msg = e.data;
-  if (!msg || msg.type !== 'autosave') return;
+  if (!msg) return;
+
+  if (msg.type === 'reset-cache') {
+    strokeCache.clear();
+    imageCache.clear();
+    return;
+  }
+
+  if (msg.type !== 'autosave') return;
   try {
-    const { doc, name, nativeFilePath, saveImages, token, undoSnaps, redoSnaps, zoomUnlocked } = msg;
-    const ext = saveImages || zoomUnlocked ? buildMillitonExtension(doc.layers, { zoomUnlocked: !!zoomUnlocked }) : null;
-    const bytes = serializeMlt(doc, { embedExtension: !!ext, extensionData: ext });
-    const historyBundle = packHistoryWithPool(undoSnaps, redoSnaps);
+    const {
+      token,
+      newStrokes,
+      newImages,
+      docMeta,
+      name,
+      nativeFilePath,
+      saveImages,
+      zoomUnlocked,
+      undoMetas,
+      redoMetas,
+    } = msg;
+
+    // Always ingest delta strokes & images into cache even if a newer token supersedes this write
+    if (newStrokes) {
+      for (const [k, s] of newStrokes) {
+        strokeCache.set(k, s);
+      }
+    }
+    if (newImages) {
+      for (const [k, dataUrl] of newImages) {
+        imageCache.set(k, dataUrl);
+      }
+    }
+
+    latestToken = Math.max(latestToken, token || 0);
+    if (token < latestToken) return;
+
+    const hydratedDoc = {
+      ...docMeta,
+      layers: hydrateLayers(docMeta.layers),
+    };
+
+    const ext = saveImages || zoomUnlocked
+      ? buildMillitonExtension(hydratedDoc.layers, { zoomUnlocked: !!zoomUnlocked })
+      : null;
+    const bytes = serializeMlt(hydratedDoc, { embedExtension: !!ext, extensionData: ext });
+    const historyBundle = packHistoryFromMeta(undoMetas, redoMetas);
+
     await saveRecord({
       name,
       bytes,

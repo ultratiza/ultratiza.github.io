@@ -5,7 +5,7 @@ import {
   saveCustomBrushes,
   importBrushTipFile,
   mulberry32,
-} from './brushes.js';
+} from './brushes.js?v=20261227aa';
 
 export class BrushEditorModal {
   constructor(onUpdated) {
