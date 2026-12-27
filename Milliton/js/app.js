@@ -6235,7 +6235,7 @@ class MillitonApp {
         this.state.bezierState = null;
         this.state.selection = null;
         this.updateSelectionBar();
-        this.setTool(this.state.tool);
+        this.setTool('pointer');
         this.requestRender(true);
         return;
       }
