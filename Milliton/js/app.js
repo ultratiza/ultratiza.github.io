@@ -13,7 +13,7 @@ import {
   screenToCanvas,
   getStrokeBounds,
   getImageLayerBounds,
-} from './renderer.js?v=20261227s';
+} from './renderer.js?v=20261227u';
 import {
   getAllShapes,
   findShapeById,
@@ -27,7 +27,7 @@ import {
 } from './shapes.js?v=20261226j';
 import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js?v=20261227c';
-import { t, getShapeLabel } from './i18n.js?v=20261227t';
+import { t, getShapeLabel } from './i18n.js?v=20261227u';
 import { ToolbarManager } from './toolbar.js?v=20261227s';
 import { getAllBrushes, renderBrushPreviewIcon } from './brushes.js?v=20261227s';
 import { BrushEditorModal } from './brush-editor.js?v=20261227s';
@@ -388,6 +388,7 @@ class MillitonApp {
       gradientPreview: null,
       gradientConfig: {
         type: 'linear',
+        lockAlpha: false,
         stops: [
           { pos: 0, color: '#1e293b', opacity: 100 },
           { pos: 1, color: '#3b82f6', opacity: 0 },
@@ -3052,10 +3053,167 @@ class MillitonApp {
       renderGradUI();
     });
 
+    const lockAlphaChk = document.getElementById('grad-lock-alpha');
+    if (lockAlphaChk) {
+      lockAlphaChk.checked = !!cfg.lockAlpha;
+      lockAlphaChk.addEventListener('change', () => {
+        cfg.lockAlpha = lockAlphaChk.checked;
+      });
+    }
+
     renderGradUI();
   }
 
   commitGradientLayer(gp) {
+    const sel = this.state.selection;
+    const hasSel = !!(sel && (sel.strokeIds.size > 0 || sel.imageLayerIds.size > 0));
+
+    // Clipped gradient (Opaque areas only): tightly wrap the selection (e.g. text letters) or active layer!
+    if (gp.lockAlpha) {
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      const maskImages = [];
+      const maskStrokes = [];
+      let inheritedAttachedId = null;
+
+      for (const layer of this.state.layers) {
+        if (layer.type === 'group') continue;
+        if (hasSel) {
+          if (layer.type === 'image' && sel.imageLayerIds.has(layer.id)) {
+            maskImages.push(layer);
+            if (layer.attachedLayerId != null) inheritedAttachedId = layer.attachedLayerId;
+            const b = getImageLayerBounds(layer);
+            minX = Math.min(minX, b.minX); minY = Math.min(minY, b.minY);
+            maxX = Math.max(maxX, b.maxX); maxY = Math.max(maxY, b.maxY);
+          } else if (layer.type === 'vector') {
+            for (const s of layer.strokes || []) {
+              if (sel.strokeIds.has(s.id)) {
+                maskStrokes.push(s);
+                const b = s._bounds || getStrokeBounds(s);
+                minX = Math.min(minX, b.minX); minY = Math.min(minY, b.minY);
+                maxX = Math.max(maxX, b.maxX); maxY = Math.max(maxY, b.maxY);
+              }
+            }
+          }
+        } else if (layer.id === this.state.activeLayerId || layer.attachedLayerId === this.state.activeLayerId) {
+          if (layer.type === 'image') {
+            maskImages.push(layer);
+            const b = getImageLayerBounds(layer);
+            minX = Math.min(minX, b.minX); minY = Math.min(minY, b.minY);
+            maxX = Math.max(maxX, b.maxX); maxY = Math.max(maxY, b.maxY);
+          } else if (layer.type === 'vector') {
+            for (const s of layer.strokes || []) {
+              maskStrokes.push(s);
+              const b = s._bounds || getStrokeBounds(s);
+              minX = Math.min(minX, b.minX); minY = Math.min(minY, b.minY);
+              maxX = Math.max(maxX, b.maxX); maxY = Math.max(maxY, b.maxY);
+            }
+          }
+        }
+      }
+
+      if (!Number.isFinite(minX) || maxX <= minX || maxY <= minY) {
+        this.setStatus('No opaque area selected to clip gradient.');
+        this.requestRender(false);
+        return;
+      }
+
+      const cw = maxX - minX;
+      const ch = maxY - minY;
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+      // Supersample at 2x current screen resolution (clamped to 2400px) so text/edges stay crisp
+      const screenW = cw / this.state.view.scale;
+      const screenH = ch / this.state.view.scale;
+      const mult = Math.min(2.5, 2400 / Math.max(1, screenW, screenH));
+      const outW = Math.max(16, Math.round(screenW * mult));
+      const outH = Math.max(16, Math.round(screenH * mult));
+
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = outW;
+      outCanvas.height = outH;
+      const tempRenderer = new CanvasRenderer(outCanvas);
+      tempRenderer.dpr = 1;
+      tempRenderer.width = outW;
+      tempRenderer.height = outH;
+      tempRenderer.strokeCanvas.width = outW;
+      tempRenderer.strokeCanvas.height = outH;
+
+      const localView = {
+        ...this.state.view,
+        angle: 0,
+        panCenter: [cx, cy],
+        screenSize: [outW, outH],
+        zoomCenter: [outW / 2, outH / 2],
+        scale: cw / outW,
+      };
+      const octx = outCanvas.getContext('2d');
+      for (const imgL of maskImages) tempRenderer.drawImageLayer(octx, localView, imgL, 1);
+      for (const s of maskStrokes) tempRenderer.drawStrokeOnCtx(octx, localView, s, false);
+
+      // Clip gradient strictly inside opaque pixels using source-in!
+      const [gx0, gy0] = canvasToScreen(localView, gp.p0[0], gp.p0[1]);
+      const [gx1, gy1] = canvasToScreen(localView, gp.p1[0], gp.p1[1]);
+      let grad;
+      if (gp.type === 'radial') {
+        const r = Math.max(4, Math.hypot(gx1 - gx0, gy1 - gy0));
+        grad = octx.createRadialGradient(gx0, gy0, 0, gx0, gy0, r);
+      } else {
+        grad = octx.createLinearGradient(gx0, gy0, gx1, gy1);
+      }
+      const sorted = [...gp.stops].sort((a, b) => a.pos - b.pos);
+      for (const st of sorted) {
+        grad.addColorStop(Math.max(0, Math.min(1, st.pos)), st.rgba);
+      }
+      octx.globalCompositeOperation = 'source-in';
+      octx.fillStyle = grad;
+      octx.fillRect(0, 0, outW, outH);
+      octx.globalCompositeOperation = 'source-over';
+
+      const dataUrl = outCanvas.toDataURL('image/png');
+      const opacity = this.state.opacity;
+      const img = new Image();
+      img.onload = () => {
+        this.pushHistory();
+        const id = this.nextLayerId++;
+        const active = this.getActiveLayer();
+        const parentId = active && active.type === 'group' ? active.id : (active?.parentId ?? null);
+        const layer = {
+          id,
+          type: 'image',
+          name: 'Gradient (Clipped)',
+          visible: true,
+          alpha: opacity,
+          locked: false,
+          parentId,
+          attachedLayerId: inheritedAttachedId,
+          x: minX,
+          y: minY,
+          width: cw,
+          height: ch,
+          rotation: 0,
+          flipX: false,
+          flipY: false,
+          dataUrl,
+          _img: img,
+        };
+        this.state.layers.push(layer);
+        if (inheritedAttachedId == null) {
+          this.state.activeLayerId = id;
+          this.state.selectedLayerIds = new Set([id]);
+        }
+        this.state.selection = {
+          strokeIds: new Set(),
+          imageLayerIds: new Set([id]),
+          bounds: getImageLayerBounds(layer),
+        };
+        this.updateSelectionBar();
+        this.renderLayersList();
+        this.requestRender(true);
+      };
+      img.src = dataUrl;
+      return;
+    }
+
     const w = Math.max(64, Math.round(this.renderer.width));
     const h = Math.max(64, Math.round(this.renderer.height));
     const c = document.createElement('canvas');
@@ -4200,6 +4358,7 @@ class MillitonApp {
       const cfg = this.state.gradientConfig;
       this.state.gradientPreview = {
         type: cfg.type,
+        lockAlpha: !!cfg.lockAlpha,
         p0: [cx, cy],
         p1: [cx, cy],
         opacity: this.state.opacity,

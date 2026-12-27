@@ -260,7 +260,7 @@ export class CanvasRenderer {
       this.drawBezierHandles(ctx, view, state.bezierState);
     }
     if (state.gradientPreview) {
-      this.drawGradientPreview(ctx, view, state.gradientPreview);
+      this.drawGradientPreview(ctx, view, state.gradientPreview, state);
     }
 
     // 6. Ruler & Symmetry interactive guides
@@ -679,7 +679,7 @@ export class CanvasRenderer {
     }
   }
 
-  drawGradientPreview(ctx, view, gp) {
+  drawGradientPreview(ctx, view, gp, state = null) {
     const [sx0, sy0] = canvasToScreen(view, gp.p0[0], gp.p0[1]);
     const [sx1, sy1] = canvasToScreen(view, gp.p1[0], gp.p1[1]);
     ctx.save();
@@ -694,9 +694,48 @@ export class CanvasRenderer {
     for (const st of sorted) {
       grad.addColorStop(Math.max(0, Math.min(1, st.pos)), st.rgba);
     }
-    ctx.globalAlpha = gp.opacity ?? 1;
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, this.width, this.height);
+
+    if (gp.lockAlpha && state) {
+      // Render mask of selected objects (or active layer if no selection) into strokeCanvas, then clip gradient with source-in!
+      const sctx = this.strokeCtx;
+      sctx.save();
+      sctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      sctx.clearRect(0, 0, this.width, this.height);
+
+      const sel = state.selection;
+      const hasSel = sel && (sel.strokeIds.size > 0 || sel.imageLayerIds.size > 0);
+      for (const layer of state.layers || []) {
+        if (layer.type === 'group') continue;
+        if (hasSel) {
+          if (layer.type === 'image') {
+            if (sel.imageLayerIds.has(layer.id)) this.drawImageLayer(sctx, view, layer, 1);
+          } else if (layer.type === 'vector') {
+            for (const s of layer.strokes || []) {
+              if (sel.strokeIds.has(s.id)) this.drawStrokeOnCtx(sctx, view, s, false);
+            }
+          }
+        } else {
+          if (layer.id === state.activeLayerId || layer.attachedLayerId === state.activeLayerId) {
+            if (layer.type === 'image') this.drawImageLayer(sctx, view, layer, 1);
+            else if (layer.type === 'vector') {
+              for (const s of layer.strokes || []) this.drawStrokeOnCtx(sctx, view, s, false);
+            }
+          }
+        }
+      }
+
+      sctx.globalCompositeOperation = 'source-in';
+      sctx.fillStyle = grad;
+      sctx.fillRect(0, 0, this.width, this.height);
+      sctx.restore();
+
+      ctx.globalAlpha = gp.opacity ?? 1;
+      ctx.drawImage(this.strokeCanvas, 0, 0, this.width, this.height);
+    } else {
+      ctx.globalAlpha = gp.opacity ?? 1;
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, this.width, this.height);
+    }
 
     // Illustrator-style gradient annotator line + stop handles
     ctx.globalAlpha = 1;
