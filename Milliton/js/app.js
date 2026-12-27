@@ -27,7 +27,7 @@ import {
 } from './shapes.js?v=20261226j';
 import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js?v=20261227c';
-import { t, getShapeLabel } from './i18n.js?v=20261227f';
+import { t, getShapeLabel } from './i18n.js?v=20261227g';
 import { ToolbarManager } from './toolbar.js?v=20261227f';
 import {
   generateBattleGridPaths,
@@ -869,30 +869,80 @@ class MillitonApp {
       this.updateA4ExportPreview();
     };
 
+    this.exportFormatMode = 'free'; // 'free' | 'a4v' | 'a4h'
+    this.exportRegion = null; // { cx, cy, canvasW, canvasH, screenW, screenH }
+
+    const syncPresetBtns = () => {
+      pngModal.querySelectorAll('[data-png-preset]').forEach((b) => {
+        const p = b.dataset.pngPreset;
+        b.classList.toggle('active', p === this.exportFormatMode);
+      });
+      const clearBtn = document.getElementById('btn-exp-clear-region');
+      if (clearBtn) clearBtn.classList.toggle('hidden', !this.exportRegion);
+    };
+    this._syncExportPresetBtns = syncPresetBtns;
+
     document.getElementById('btn-close-export-png').addEventListener('click', () => pngModal.classList.add('hidden'));
     pngModal.querySelectorAll('[data-png-preset]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const p = btn.dataset.pngPreset;
+        const baseW = this.exportRegion ? this.exportRegion.screenW : this.renderer.width;
+        const baseH = this.exportRegion ? this.exportRegion.screenH : this.renderer.height;
         if (p === '1x') {
-          pngW.value = Math.round(this.renderer.width);
-          pngH.value = Math.round(this.renderer.height);
+          this.exportFormatMode = 'free';
+          pngW.value = Math.max(64, Math.round(baseW));
+          pngH.value = Math.max(64, Math.round(baseH));
         } else if (p === '2x') {
-          pngW.value = Math.min(16384, Math.round(this.renderer.width * 2));
-          pngH.value = Math.min(16384, Math.round(this.renderer.height * 2));
+          this.exportFormatMode = 'free';
+          pngW.value = Math.min(16384, Math.max(64, Math.round(baseW * 2)));
+          pngH.value = Math.min(16384, Math.max(64, Math.round(baseH * 2)));
         } else if (p === 'a4v') {
+          this.exportFormatMode = 'a4v';
           pngW.value = 2480;
           pngH.value = 3508;
         } else if (p === 'a4h') {
+          this.exportFormatMode = 'a4h';
           pngW.value = 3508;
           pngH.value = 2480;
         }
+        syncPresetBtns();
         this.updateA4ExportPreview();
+      });
+    });
+
+    [pngW, pngH].forEach((el) => {
+      el.addEventListener('input', () => {
+        this.exportFormatMode = 'free';
+        syncPresetBtns();
       });
     });
 
     [pngW, pngH, expGridType, expGridSize, expGridUnit, expGridColor, expGridWidth, expGridOpacity, pngInkSaver, pngTransparent].forEach((el) => {
       el.addEventListener('input', syncExpGridUI);
       el.addEventListener('change', syncExpGridUI);
+    });
+
+    document.getElementById('btn-exp-snap-region')?.addEventListener('click', () => this.startExportSnapRegion());
+    document.getElementById('btn-exp-clear-region')?.addEventListener('click', () => {
+      this.exportRegion = null;
+      if (this.exportFormatMode === 'free') {
+        pngW.value = Math.round(this.renderer.width);
+        pngH.value = Math.round(this.renderer.height);
+      }
+      syncPresetBtns();
+      this.updateA4ExportPreview();
+    });
+
+    // Click export preview -> open fullscreen lightbox
+    const expFsModal = document.getElementById('exp-fullscreen-modal');
+    const closeExpFs = () => expFsModal?.classList.add('hidden');
+    document.getElementById('a4-preview-canvas')?.addEventListener('click', () => this.openExportFullscreenPreview());
+    document.getElementById('btn-close-exp-fs')?.addEventListener('click', closeExpFs);
+    expFsModal?.querySelector('.exp-fs-stage')?.addEventListener('click', closeExpFs);
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && expFsModal && !expFsModal.classList.contains('hidden')) {
+        closeExpFs();
+      }
     });
 
     document.getElementById('btn-confirm-export-png').addEventListener('click', () => {
@@ -3505,8 +3555,16 @@ class MillitonApp {
 
     if (e.button !== 0) return;
 
-    // Pointer tool (V): jump directly to clicked vector/image layer; repeat clicks cycle overlapping layers!
+    // Pointer tool (V): allow grabbing active transform handles (corners/rotate), otherwise pick layer + stroke
     if (this.state.tool === 'pointer') {
+      if (this.state.selection && this.state.selection.bounds && !this.state.selection.distortQuad) {
+        const handles = this.renderer.getSelectionHandlesScreen(this.state.view, this.state.selection.bounds);
+        const hitHandle = handles.find((h) => Math.hypot(h.sx - sx, h.sy - sy) <= 11);
+        if (hitHandle) {
+          this.beginTransform(hitHandle.id, cx, cy);
+          return;
+        }
+      }
       this.pickLayerAt(sx, sy, cx, cy);
       return;
     }
@@ -4260,20 +4318,23 @@ class MillitonApp {
     const seenLayerIds = new Set();
     const minTol = this.state.view.scale * 10;
 
-    // Scan topmost-to-bottommost visible layers
+    // Scan topmost-to-bottommost visible layers and record the exact hit vector stroke or image/text
     for (let i = this.state.layers.length - 1; i >= 0; i--) {
       const layer = this.state.layers[i];
       if (layer.type === 'group') continue;
       if (!this.isLayerEffectivelyVisible(layer)) continue;
 
-      let hit = false;
+      let hitStroke = null;
+      let hitImage = null;
       if (layer.type === 'image') {
         const b = getImageLayerBounds(layer);
         if (cx >= b.minX && cx <= b.maxX && cy >= b.minY && cy <= b.maxY) {
-          hit = true;
+          hitImage = layer;
         }
       } else if (layer.type === 'vector') {
-        for (const s of layer.strokes || []) {
+        const strokes = layer.strokes || [];
+        for (let si = strokes.length - 1; si >= 0; si--) {
+          const s = strokes[si];
           if (!s._bounds) s._bounds = getStrokeBounds(s);
           const tol = Math.max(s.brush?.radius || 0, minTol);
           const b = s._bounds;
@@ -4281,31 +4342,37 @@ class MillitonApp {
           const pts = s.points;
           if (!pts || pts.length === 0) continue;
           if (pts.length === 1) {
-            if (Math.hypot(cx - pts[0][0], cy - pts[0][1]) <= tol) { hit = true; break; }
+            if (Math.hypot(cx - pts[0][0], cy - pts[0][1]) <= tol) { hitStroke = s; break; }
           } else {
             for (let j = 1; j < pts.length; j++) {
               if (distToSegment(cx, cy, pts[j - 1][0], pts[j - 1][1], pts[j][0], pts[j][1]) <= tol) {
-                hit = true;
+                hitStroke = s;
                 break;
               }
             }
-            if (hit) break;
+            if (hitStroke) break;
           }
         }
       }
 
-      if (hit) {
-        // Resolve attached text/image back to its visible owner layer in the Layers panel
+      if (hitStroke || hitImage) {
         const owner = layer.attachedLayerId != null ? (this.getLayerById(layer.attachedLayerId) || layer) : layer;
         if (!seenLayerIds.has(owner.id)) {
           seenLayerIds.add(owner.id);
-          hits.push(owner);
+          hits.push({
+            owner,
+            strokeId: hitStroke ? hitStroke.id : null,
+            imageLayerId: hitImage ? hitImage.id : null,
+          });
         }
       }
     }
 
     if (hits.length === 0) {
       this._pointerPickState = null;
+      this.state.selection = null;
+      this.updateSelectionBar();
+      this.requestRender(false);
       this.setStatus('No layer under cursor.');
       return;
     }
@@ -4316,7 +4383,7 @@ class MillitonApp {
       prev &&
       Math.hypot(sx - prev.sx, sy - prev.sy) <= 12 &&
       prev.hitIds.length === hits.length &&
-      prev.hitIds.every((id, k) => id === hits[k].id)
+      prev.hitIds.every((id, k) => id === hits[k].owner.id)
     ) {
       nextIdx = (prev.index + 1) % hits.length;
     }
@@ -4324,11 +4391,12 @@ class MillitonApp {
     this._pointerPickState = {
       sx,
       sy,
-      hitIds: hits.map((l) => l.id),
+      hitIds: hits.map((h) => h.owner.id),
       index: nextIdx,
     };
 
-    const picked = hits[nextIdx];
+    const chosen = hits[nextIdx];
+    const picked = chosen.owner;
     // Expand any collapsed ancestor groups so the picked layer is visible in the panel
     let curParent = picked.parentId != null ? this.getLayerById(picked.parentId) : null;
     let guard = 0;
@@ -4339,7 +4407,26 @@ class MillitonApp {
 
     this.state.activeLayerId = picked.id;
     this.state.selectedLayerIds = new Set([picked.id]);
+
+    // Also select the exact clicked vector stroke (or image/text) if layer is not locked
+    if (!this.isLayerEffectivelyLocked(picked)) {
+      const strokeIds = new Set();
+      const imageLayerIds = new Set();
+      if (chosen.strokeId != null) strokeIds.add(chosen.strokeId);
+      if (chosen.imageLayerId != null) imageLayerIds.add(chosen.imageLayerId);
+      if (strokeIds.size > 0 || imageLayerIds.size > 0) {
+        this.state.selection = { strokeIds, imageLayerIds, bounds: null };
+        this.recomputeSelectionBounds();
+      } else {
+        this.state.selection = null;
+      }
+    } else {
+      this.state.selection = null;
+    }
+
+    this.updateSelectionBar();
     this.renderLayersList();
+    this.requestRender(true);
 
     // Scroll active layer into view in the Layers panel
     const activeRow = document.querySelector('#layers-list .layer-row.active');
@@ -5812,12 +5899,123 @@ class MillitonApp {
 
   openExportPngModal() {
     const modal = document.getElementById('export-png-modal');
+    if (!this.exportRegion && this.exportFormatMode === 'free') {
+      document.getElementById('png-width').value = Math.round(this.renderer.width);
+      document.getElementById('png-height').value = Math.round(this.renderer.height);
+    }
     modal.classList.remove('hidden');
     document.getElementById('exp-grid-opts').classList.toggle(
       'disabled',
       document.getElementById('exp-grid-type').value === 'none'
     );
+    if (this._syncExportPresetBtns) this._syncExportPresetBtns();
     this.updateA4ExportPreview();
+  }
+
+  startExportSnapRegion() {
+    const modal = document.getElementById('export-png-modal');
+    const overlay = document.getElementById('export-snap-overlay');
+    const snapCanvas = document.getElementById('export-snap-canvas');
+    if (!overlay || !snapCanvas) return;
+
+    modal.classList.add('hidden');
+    overlay.classList.remove('hidden');
+    snapCanvas.width = window.innerWidth;
+    snapCanvas.height = window.innerHeight;
+    const ctx = snapCanvas.getContext('2d');
+
+    let dragging = false;
+    let x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+
+    const drawOverlay = () => {
+      ctx.clearRect(0, 0, snapCanvas.width, snapCanvas.height);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+      ctx.fillRect(0, 0, snapCanvas.width, snapCanvas.height);
+      if (dragging) {
+        const rx = Math.min(x0, x1);
+        const ry = Math.min(y0, y1);
+        const rw = Math.abs(x1 - x0);
+        const rh = Math.abs(y1 - y0);
+        ctx.clearRect(rx, ry, rw, rh);
+        ctx.strokeStyle = '#6897cf';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 3]);
+        ctx.strokeRect(rx + 0.5, ry + 0.5, rw - 1, rh - 1);
+        ctx.setLineDash([]);
+      }
+    };
+    drawOverlay();
+
+    const cleanup = () => {
+      overlay.classList.add('hidden');
+      overlay.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('keydown', onKey);
+    };
+
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        cleanup();
+        modal.classList.remove('hidden');
+      }
+    };
+
+    const onDown = (e) => {
+      if (e.button !== 0) return;
+      dragging = true;
+      x0 = x1 = e.clientX;
+      y0 = y1 = e.clientY;
+      drawOverlay();
+    };
+
+    const onMove = (e) => {
+      if (!dragging) return;
+      x1 = e.clientX;
+      y1 = e.clientY;
+      drawOverlay();
+    };
+
+    const onUp = (e) => {
+      if (!dragging) return;
+      dragging = false;
+      x1 = e.clientX;
+      y1 = e.clientY;
+      cleanup();
+
+      const rect = this.canvasEl.getBoundingClientRect();
+      const sx0 = Math.min(x0, x1) - rect.left;
+      const sy0 = Math.min(y0, y1) - rect.top;
+      const sx1 = Math.max(x0, x1) - rect.left;
+      const sy1 = Math.max(y0, y1) - rect.top;
+      const screenW = sx1 - sx0;
+      const screenH = sy1 - sy0;
+
+      if (screenW >= 12 && screenH >= 12) {
+        const [cx, cy] = screenToCanvas(this.state.view, (sx0 + sx1) / 2, (sy0 + sy1) / 2);
+        this.exportRegion = {
+          cx,
+          cy,
+          canvasW: screenW * this.state.view.scale,
+          canvasH: screenH * this.state.view.scale,
+          screenW,
+          screenH,
+        };
+        if (this.exportFormatMode === 'free') {
+          document.getElementById('png-width').value = Math.max(64, Math.round(screenW));
+          document.getElementById('png-height').value = Math.max(64, Math.round(screenH));
+        }
+      }
+
+      modal.classList.remove('hidden');
+      if (this._syncExportPresetBtns) this._syncExportPresetBtns();
+      this.updateA4ExportPreview();
+    };
+
+    overlay.addEventListener('pointerdown', onDown);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('keydown', onKey);
   }
 
   renderExportToCanvas(width, height, opts) {
@@ -5836,13 +6034,25 @@ class MillitonApp {
     expRenderer.strokeCanvas.width = width;
     expRenderer.strokeCanvas.height = height;
 
-    const scaleFactor = Math.min(width / this.renderer.width, height / this.renderer.height);
-    const exportView = {
-      ...this.state.view,
-      screenSize: [width, height],
-      zoomCenter: [width / 2, height / 2],
-      scale: this.state.view.scale / scaleFactor,
-    };
+    let exportView;
+    if (this.exportRegion) {
+      const regScale = Math.max(this.exportRegion.canvasW / width, this.exportRegion.canvasH / height);
+      exportView = {
+        ...this.state.view,
+        panCenter: [this.exportRegion.cx, this.exportRegion.cy],
+        screenSize: [width, height],
+        zoomCenter: [width / 2, height / 2],
+        scale: regScale,
+      };
+    } else {
+      const scaleFactor = Math.min(width / this.renderer.width, height / this.renderer.height);
+      exportView = {
+        ...this.state.view,
+        screenSize: [width, height],
+        zoomCenter: [width / 2, height / 2],
+        scale: this.state.view.scale / scaleFactor,
+      };
+    }
 
     const exportState = {
       ...this.state,
@@ -5876,53 +6086,104 @@ class MillitonApp {
     return expRenderer.sceneCanvas;
   }
 
-  updateA4ExportPreview() {
+  drawPreviewToTargetCanvas(targetCanvas, maxW, maxH) {
     const opts = this.readExportPngOptions();
+    const isA4 = this.exportFormatMode === 'a4v' || this.exportFormatMode === 'a4h';
+    const pctx = targetCanvas.getContext('2d');
+
+    if (isA4) {
+      const landscape = this.exportFormatMode === 'a4h' || opts.width >= opts.height;
+      const a4Aspect = landscape ? 29.7 / 21.0 : 21.0 / 29.7;
+      let a4W = maxW;
+      let a4H = Math.round(maxW / a4Aspect);
+      if (a4H > maxH) {
+        a4H = maxH;
+        a4W = Math.round(maxH * a4Aspect);
+      }
+      targetCanvas.width = Math.max(32, a4W);
+      targetCanvas.height = Math.max(32, a4H);
+      pctx.fillStyle = '#ffffff';
+      pctx.fillRect(0, 0, targetCanvas.width, targetCanvas.height);
+
+      const imgAspect = opts.width / opts.height;
+      let drawW = targetCanvas.width, drawH = targetCanvas.height, ox = 0, oy = 0;
+      if (imgAspect > a4Aspect) {
+        drawH = Math.round(targetCanvas.width / imgAspect);
+        oy = Math.round((targetCanvas.height - drawH) / 2);
+      } else {
+        drawW = Math.round(targetCanvas.height * imgAspect);
+        ox = Math.round((targetCanvas.width - drawW) / 2);
+      }
+      const rendered = this.renderExportToCanvas(Math.max(32, drawW), Math.max(32, drawH), opts);
+      pctx.drawImage(rendered, ox, oy);
+
+      // Subtle A4 printable margin frame (5 mm)
+      const m = Math.round((0.5 / opts.pageWcm) * targetCanvas.width);
+      pctx.strokeStyle = 'rgba(200, 80, 80, 0.35)';
+      pctx.setLineDash([3, 3]);
+      pctx.strokeRect(m + 0.5, m + 0.5, targetCanvas.width - m * 2 - 1, targetCanvas.height - m * 2 - 1);
+      pctx.setLineDash([]);
+    } else {
+      // General preview matching exact output aspect ratio (no forced A4 frame)
+      const imgAspect = opts.width / opts.height;
+      let drawW = maxW;
+      let drawH = Math.round(maxW / imgAspect);
+      if (drawH > maxH) {
+        drawH = maxH;
+        drawW = Math.round(maxH * imgAspect);
+      }
+      targetCanvas.width = Math.max(32, drawW);
+      targetCanvas.height = Math.max(32, drawH);
+      if (opts.transparentBg && !opts.inkSaver) {
+        // Checkerboard background for transparent PNG preview
+        const sq = 10;
+        for (let y = 0; y < targetCanvas.height; y += sq) {
+          for (let x = 0; x < targetCanvas.width; x += sq) {
+            pctx.fillStyle = ((x / sq + y / sq) % 2 === 0) ? '#333338' : '#26262b';
+            pctx.fillRect(x, y, sq, sq);
+          }
+        }
+      } else {
+        pctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
+      }
+      const rendered = this.renderExportToCanvas(targetCanvas.width, targetCanvas.height, opts);
+      pctx.drawImage(rendered, 0, 0);
+    }
+
+    const cellsX = opts.cellPx > 0 ? (opts.width / opts.cellPx).toFixed(1) : '-';
+    const cellsY = opts.cellPx > 0 ? (opts.height / opts.cellPx).toFixed(1) : '-';
+    const cellCm = ((opts.cellPx / opts.width) * opts.pageWcm).toFixed(2);
+    const snapTag = this.exportRegion ? ' · Snap' : '';
+    const metaText = isA4
+      ? (opts.gridType !== 'none'
+          ? `A4 (${opts.pageWcm}×${opts.pageHcm} cm) · ${cellCm} cm (~${cellsX}×${cellsY})${snapTag}`
+          : `A4 (${opts.pageWcm}×${opts.pageHcm} cm) · ${opts.width}×${opts.height} px${snapTag}`)
+      : (opts.gridType !== 'none'
+          ? `${opts.width}×${opts.height} px · ~${cellsX}×${cellsY}${snapTag}`
+          : `${opts.width}×${opts.height} px${snapTag}`);
+    return { isA4, metaText };
+  }
+
+  updateA4ExportPreview() {
     const previewCanvas = document.getElementById('a4-preview-canvas');
     if (!previewCanvas) return;
-
-    const landscape = opts.width >= opts.height;
-    const a4W = landscape ? 250 : 228;
-    const a4H = landscape ? Math.round(250 * (21.0 / 29.7)) : Math.round(228 * (29.7 / 21.0));
-    previewCanvas.width = a4W;
-    previewCanvas.height = a4H;
-
-    const pctx = previewCanvas.getContext('2d');
-    pctx.fillStyle = '#ffffff';
-    pctx.fillRect(0, 0, a4W, a4H);
-
-    // Fit exported image aspect ratio inside A4 sheet
-    const imgAspect = opts.width / opts.height;
-    const a4Aspect = a4W / a4H;
-    let drawW = a4W, drawH = a4H, ox = 0, oy = 0;
-    if (imgAspect > a4Aspect) {
-      drawH = Math.round(a4W / imgAspect);
-      oy = Math.round((a4H - drawH) / 2);
-    } else {
-      drawW = Math.round(a4H * imgAspect);
-      ox = Math.round((a4W - drawW) / 2);
-    }
-
-    const rendered = this.renderExportToCanvas(Math.max(32, drawW), Math.max(32, drawH), opts);
-    pctx.drawImage(rendered, ox, oy);
-
-    // Subtle A4 printable margin frame (5 mm)
-    const m = Math.round((0.5 / opts.pageWcm) * a4W);
-    pctx.strokeStyle = 'rgba(200, 80, 80, 0.35)';
-    pctx.setLineDash([3, 3]);
-    pctx.strokeRect(m + 0.5, m + 0.5, a4W - m * 2 - 1, a4H - m * 2 - 1);
-    pctx.setLineDash([]);
-
+    const { isA4, metaText } = this.drawPreviewToTargetCanvas(previewCanvas, 265, 300);
+    const heading = document.getElementById('exp-preview-heading');
+    if (heading) heading.textContent = isA4 ? t('png_a4_preview') : t('png_preview');
     const meta = document.getElementById('a4-preview-meta');
-    if (meta) {
-      const cellsX = opts.cellPx > 0 ? (opts.width / opts.cellPx).toFixed(1) : '-';
-      const cellsY = opts.cellPx > 0 ? (opts.height / opts.cellPx).toFixed(1) : '-';
-      const cellCm = ((opts.cellPx / opts.width) * opts.pageWcm).toFixed(2);
-      meta.textContent =
-        opts.gridType !== 'none'
-          ? `A4 (${opts.pageWcm}×${opts.pageHcm} cm) · ${cellCm} cm (~${cellsX}×${cellsY})`
-          : `A4 (${opts.pageWcm}×${opts.pageHcm} cm) · ${opts.width}×${opts.height} px`;
-    }
+    if (meta) meta.textContent = metaText;
+  }
+
+  openExportFullscreenPreview() {
+    const fsModal = document.getElementById('exp-fullscreen-modal');
+    const fsCanvas = document.getElementById('exp-fullscreen-canvas');
+    const fsMeta = document.getElementById('exp-fs-meta');
+    if (!fsModal || !fsCanvas) return;
+    fsModal.classList.remove('hidden');
+    const maxW = Math.max(320, window.innerWidth - 64);
+    const maxH = Math.max(240, window.innerHeight - 100);
+    const { metaText } = this.drawPreviewToTargetCanvas(fsCanvas, maxW, maxH);
+    if (fsMeta) fsMeta.textContent = metaText;
   }
 
   exportPng(opts = null) {

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Milliton</title>
-  <link rel="stylesheet" href="styles.css?v=20261227c" />
+  <link rel="stylesheet" href="styles.css?v=20261227g" />
 </head>
 <body>
   <div id="app">
@@ -536,8 +536,12 @@
               <button class="flat-btn sm" data-png-preset="a4h" data-i18n="png_a4_h">A4 Horizontal</button>
             </div>
             <div class="inline-row" style="margin-top:4px;">
-              <label class="chk"><span data-i18n="png_width">Ancho</span> <input id="png-width" type="number" min="64" max="16384" value="2480" class="num-input" /></label>
-              <label class="chk"><span data-i18n="png_height">Alto</span> <input id="png-height" type="number" min="64" max="16384" value="3508" class="num-input" /></label>
+              <label class="chk"><span data-i18n="png_width">Ancho</span> <input id="png-width" type="number" min="64" max="16384" value="1920" class="num-input" /></label>
+              <label class="chk"><span data-i18n="png_height">Alto</span> <input id="png-height" type="number" min="64" max="16384" value="1080" class="num-input" /></label>
+            </div>
+            <div class="inline-row" style="margin-top:6px;justify-content:flex-start;gap:6px;">
+              <button id="btn-exp-snap-region" type="button" class="flat-btn sm" data-i18n="png_snap_btn">Snap (Seleccionar región)</button>
+              <button id="btn-exp-clear-region" type="button" class="flat-btn sm hidden" data-i18n="png_snap_reset">Vista completa</button>
             </div>
           </div>
 
@@ -590,16 +594,34 @@
         </div>
 
         <div class="exp-right">
-          <div class="opt-heading" data-i18n="png_a4_preview">Vista previa en hoja A4</div>
+          <div id="exp-preview-heading" class="opt-heading" data-i18n="png_preview">Vista previa</div>
           <div class="a4-stage">
-            <canvas id="a4-preview-canvas" width="240" height="340"></canvas>
+            <canvas id="a4-preview-canvas" width="240" height="340" class="exp-preview-clickable" data-i18n-title="png_preview_fs_tip" title="Click to view fullscreen"></canvas>
           </div>
-          <div id="a4-preview-meta" class="hint-text" style="text-align:center;">A4 (21.0 x 29.7 cm)</div>
+          <div id="a4-preview-meta" class="hint-text" style="text-align:center;">1920 × 1080 px</div>
+          <div class="hint-text" style="text-align:center;opacity:0.7;font-size:10px;" data-i18n="png_preview_fs_tip">Click preview for fullscreen</div>
         </div>
       </div>
       <div class="modal-footer">
         <button id="btn-confirm-export-png" class="flat-btn primary" data-i18n="png_export_btn">Exportar</button>
       </div>
+    </div>
+  </div>
+
+  <!-- EXPORT SNAP REGION OVERLAY -->
+  <div id="export-snap-overlay" class="export-snap-overlay hidden">
+    <div class="export-snap-banner" data-i18n="png_snap_hint">Drag to select export region (Esc to cancel)</div>
+    <canvas id="export-snap-canvas"></canvas>
+  </div>
+
+  <!-- EXPORT FULLSCREEN PREVIEW LIGHTBOX -->
+  <div id="exp-fullscreen-modal" class="exp-fs-modal hidden">
+    <div class="exp-fs-bar">
+      <span id="exp-fs-meta"></span>
+      <button id="btn-close-exp-fs" class="flat-btn sm" title="Close (Esc)">&times;</button>
+    </div>
+    <div class="exp-fs-stage">
+      <canvas id="exp-fullscreen-canvas"></canvas>
     </div>
   </div>
 
@@ -736,6 +758,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=20261227f"></script>
+  <script type="module" src="js/app.js?v=20261227g"></script>
 </body>
 </html>
