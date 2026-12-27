@@ -6,7 +6,7 @@ import {
   MILTON_DEFAULT_SCALE,
   StrokeFlag,
   LayerFlags,
-} from './mlt-format.js?v=20261227s';
+} from './mlt-format.js?v=20261227t';
 import {
   CanvasRenderer,
   canvasToScreen,
@@ -27,7 +27,7 @@ import {
 } from './shapes.js?v=20261226j';
 import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js?v=20261227c';
-import { t, getShapeLabel } from './i18n.js?v=20261227s';
+import { t, getShapeLabel } from './i18n.js?v=20261227t';
 import { ToolbarManager } from './toolbar.js?v=20261227s';
 import { getAllBrushes, renderBrushPreviewIcon } from './brushes.js?v=20261227s';
 import { BrushEditorModal } from './brush-editor.js?v=20261227s';
@@ -400,6 +400,7 @@ class MillitonApp {
       recentColors: [...DEFAULT_RECENT],
       paletteDeleteMode: false,
       gridEnabled: false,
+      zoomUnlocked: false,
       gridType: 'square', // off -> square -> hex
       gridSize: MILTON_DEFAULT_SCALE * 48,
       workingStroke: null,
@@ -421,7 +422,7 @@ class MillitonApp {
     this.autoSaveWorker = null;
     this._autoSaveToken = 0;
     try {
-      this.autoSaveWorker = new Worker(new URL('./autosave-worker.js?v=20261227r', import.meta.url), { type: 'module' });
+      this.autoSaveWorker = new Worker(new URL('./autosave-worker.js?v=20261227t', import.meta.url), { type: 'module' });
     } catch {
       this.autoSaveWorker = null;
     }
@@ -588,13 +589,16 @@ class MillitonApp {
           name: this.docName,
           nativeFilePath: this.nativeFilePath || null,
           saveImages,
+          zoomUnlocked: !!this.state.zoomUnlocked,
           undoSnaps: this.undoStack.slice(-MAX_PERSISTED_HISTORY),
           redoSnaps: this.redoStack.slice(-MAX_PERSISTED_HISTORY),
         });
         return;
       }
 
-      const extData = saveImages ? buildMillitonExtension(this.state.layers) : null;
+      const extData = (saveImages || this.state.zoomUnlocked)
+        ? buildMillitonExtension(this.state.layers, { zoomUnlocked: !!this.state.zoomUnlocked })
+        : null;
       const mltBytes = serializeMlt(doc, {
         embedExtension: !!extData,
         extensionData: extData,
@@ -776,6 +780,8 @@ class MillitonApp {
     };
     this.state.selection = null;
     this.state.freePolyPoints = [];
+    this.state.zoomUnlocked = false;
+    document.getElementById('zoom-unlock-toast')?.classList.add('hidden');
     this.undoStack = [];
     this.redoStack = [];
     document.getElementById('doc-name').textContent = this.docName;
@@ -1240,6 +1246,18 @@ class MillitonApp {
     });
     document.getElementById('btn-toggle-hud').addEventListener('click', () => {
       document.getElementById('app').classList.toggle('hud-hidden');
+    });
+
+    // Zoom limit unlock prompt (per-.mlt)
+    const zoomToast = document.getElementById('zoom-unlock-toast');
+    document.getElementById('btn-unlock-zoom')?.addEventListener('click', () => {
+      this.state.zoomUnlocked = true;
+      zoomToast?.classList.add('hidden');
+      this.scheduleAutoSave();
+      this.setStatus(t(this.settings.lang, 'zoom_unlocked_status'));
+    });
+    document.getElementById('btn-dismiss-zoom-unlock')?.addEventListener('click', () => {
+      zoomToast?.classList.add('hidden');
     });
 
     // Fullscreen toggle (works on desktop & mobile browsers)
@@ -3962,10 +3980,26 @@ class MillitonApp {
     this.requestRender();
   }
 
+  clampScaleWithPrompt(desiredScale) {
+    const SAFE_MIN = 4;        // 25,600%
+    const SAFE_MAX = 1 << 23;  // ~0.012%
+    const UNLOCKED_MIN = 0.05; // ~2,000,000%
+    const UNLOCKED_MAX = 1e10; // extreme zoom-out
+
+    if (this.state.zoomUnlocked) {
+      return Math.max(UNLOCKED_MIN, Math.min(UNLOCKED_MAX, desiredScale));
+    }
+    if (desiredScale < SAFE_MIN || desiredScale > SAFE_MAX) {
+      document.getElementById('zoom-unlock-toast')?.classList.remove('hidden');
+      return Math.max(SAFE_MIN, Math.min(SAFE_MAX, desiredScale));
+    }
+    return desiredScale;
+  }
+
   zoomAtScreenPoint(sx, sy, factor) {
     const view = this.state.view;
     const [beforeX, beforeY] = screenToCanvas(view, sx, sy);
-    const nextScale = Math.max(8, Math.min(1 << 22, view.scale * factor));
+    const nextScale = this.clampScaleWithPrompt(view.scale * factor);
     view.scale = nextScale;
     const [afterX, afterY] = screenToCanvas(view, sx, sy);
     view.panCenter[0] += beforeX - afterX;
@@ -3975,11 +4009,16 @@ class MillitonApp {
   }
 
   updateViewStatus() {
-    const pct = Math.round((MILTON_DEFAULT_SCALE / this.state.view.scale) * 100);
+    const rawPct = (MILTON_DEFAULT_SCALE / this.state.view.scale) * 100;
+    let pctStr;
+    if (rawPct >= 100000) pctStr = `${Math.round(rawPct / 1000)}k%`;
+    else if (rawPct >= 10) pctStr = `${Math.round(rawPct)}%`;
+    else if (rawPct >= 0.1) pctStr = `${rawPct.toFixed(1)}%`;
+    else pctStr = `${rawPct.toFixed(3)}%`;
     let deg = Math.round(((this.state.view.angle * 180) / Math.PI) % 360);
     if (deg < 0) deg += 360;
     if (deg === 360) deg = 0;
-    document.getElementById('status-zoom').textContent = `${pct}%`;
+    document.getElementById('status-zoom').textContent = pctStr;
     const rotBtn = document.getElementById('btn-canvas-rot-reset');
     if (rotBtn) rotBtn.textContent = `${deg}°`;
     this.saveCameraStateSync();
@@ -4412,7 +4451,7 @@ class MillitonApp {
         const dist = Math.max(10, Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]));
         const mid = [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2];
         const ratio = this.pinchCtx.startDist / dist;
-        this.state.view.scale = Math.max(8, Math.min(1 << 22, this.pinchCtx.startScale * ratio));
+        this.state.view.scale = this.clampScaleWithPrompt(this.pinchCtx.startScale * ratio);
         const dx = mid[0] - this.pinchCtx.startMid[0];
         const dy = mid[1] - this.pinchCtx.startMid[1];
         const cosA = Math.cos(this.state.view.angle);
@@ -4454,7 +4493,7 @@ class MillitonApp {
       const dx = sx - this.dragOriginScreen[0];
       const dy = this.dragOriginScreen[1] - sy;
       const delta = (dx + dy) * 0.008;
-      const targetScale = Math.max(8, Math.min(1 << 22, this.dragZoomStartScale * Math.exp(-delta)));
+      const targetScale = this.clampScaleWithPrompt(this.dragZoomStartScale * Math.exp(-delta));
       const factor = targetScale / this.state.view.scale;
       this.zoomAtScreenPoint(this.dragOriginScreen[0], this.dragOriginScreen[1], factor);
       return;
@@ -6429,6 +6468,9 @@ class MillitonApp {
         byId.set(layer.id, layer);
       }
     }
+    if (ext.zoomUnlocked) {
+      this.state.zoomUnlocked = true;
+    }
     if (ext.strokeStyles && typeof ext.strokeStyles === 'object') {
       for (const l of byId.values()) {
         if (l.type === 'vector' && Array.isArray(l.strokes)) {
@@ -6473,7 +6515,9 @@ class MillitonApp {
   }
 
   async saveMltDialog(forceSaveAs = false) {
-    const extData = this.settings.saveImages ? buildMillitonExtension(this.state.layers) : null;
+    const extData = (this.settings.saveImages || this.state.zoomUnlocked)
+      ? buildMillitonExtension(this.state.layers, { zoomUnlocked: !!this.state.zoomUnlocked })
+      : null;
     const embedExt = this.settings.saveImages && this.settings.saveMode === 'embedded';
 
     const doc = {

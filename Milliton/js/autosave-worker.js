@@ -84,8 +84,8 @@ self.onmessage = async (e) => {
   const msg = e.data;
   if (!msg || msg.type !== 'autosave') return;
   try {
-    const { doc, name, nativeFilePath, saveImages, token, undoSnaps, redoSnaps } = msg;
-    const ext = saveImages ? buildMillitonExtension(doc.layers) : null;
+    const { doc, name, nativeFilePath, saveImages, token, undoSnaps, redoSnaps, zoomUnlocked } = msg;
+    const ext = saveImages || zoomUnlocked ? buildMillitonExtension(doc.layers, { zoomUnlocked: !!zoomUnlocked }) : null;
     const bytes = serializeMlt(doc, { embedExtension: !!ext, extensionData: ext });
     const historyBundle = packHistoryWithPool(undoSnaps, redoSnaps);
     await saveRecord({

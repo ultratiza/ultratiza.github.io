@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Milliton</title>
-  <link rel="stylesheet" href="styles.css?v=20261227s" />
+  <link rel="stylesheet" href="styles.css?v=20261227t" />
 </head>
 <body>
   <div id="app">
@@ -449,6 +449,13 @@
     <!-- SUBTLE STATUS TOAST -->
     <div id="status-msg" class="status-toast"></div>
 
+    <!-- ZOOM LIMIT UNLOCK PROMPT (SHOWN ONCE PER .MLT WHEN HITTING ZOOM/UNZOOM LIMIT) -->
+    <div id="zoom-unlock-toast" class="zoom-unlock-toast hidden">
+      <span data-i18n="zoom_limit_msg">Zoom limit reached. Unlocking extreme zoom may impact performance.</span>
+      <button id="btn-unlock-zoom" type="button" class="flat-btn primary xs" data-i18n="zoom_unlock_btn">Unlock zoom</button>
+      <button id="btn-dismiss-zoom-unlock" type="button" class="flat-btn xs" title="Close">&times;</button>
+    </div>
+
     <!-- MOBILE ALWAYS-VISIBLE TOP CORNER UNDO / REDO -->
     <button id="mob-undo" class="mob-corner-btn mob-undo" data-i18n-title="act_undo" title="Deshacer">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
@@ -890,6 +897,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=20261227s"></script>
+  <script type="module" src="js/app.js?v=20261227t"></script>
 </body>
 </html>

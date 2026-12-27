@@ -619,7 +619,7 @@ export function serializeMlt(doc, options = {}) {
 /**
  * Build the Milliton extension payload (used both for embedded MLLT chunk and sidecar JSON).
  */
-export function buildMillitonExtension(layers) {
+export function buildMillitonExtension(layers, docMeta = null) {
   const imageLayers = layers
     .filter((l) => l.type === 'image')
     .map((l) => ({
@@ -678,7 +678,9 @@ export function buildMillitonExtension(layers) {
   }
   const hasStrokeStyles = Object.keys(strokeStyles).length > 0;
 
-  if (imageLayers.length === 0 && groups.length === 0 && !hasStrokeStyles) {
+  const hasZoomUnlocked = !!(docMeta && docMeta.zoomUnlocked);
+
+  if (imageLayers.length === 0 && groups.length === 0 && !hasStrokeStyles && !hasZoomUnlocked) {
     return null;
   }
 
@@ -690,5 +692,6 @@ export function buildMillitonExtension(layers) {
     parentMap,
     imageLayers,
     strokeStyles: hasStrokeStyles ? strokeStyles : undefined,
+    zoomUnlocked: hasZoomUnlocked ? true : undefined,
   };
 }
