@@ -388,10 +388,10 @@ class MillitonApp {
       gradientPreview: null,
       gradientConfig: {
         type: 'linear',
-        lockAlpha: false,
+        lockAlpha: true,
         stops: [
           { pos: 0, color: '#1e293b', opacity: 100 },
-          { pos: 1, color: '#3b82f6', opacity: 0 },
+          { pos: 1, color: '#3b82f6', opacity: 100 },
         ],
         activeStopIdx: 0,
       },
@@ -2638,7 +2638,7 @@ class MillitonApp {
         if (gradPanel) this.panelManager.bringToFront(gradPanel);
         shapesPanel?.classList.add('hidden');
         bgPanel?.classList.add('hidden');
-        if (this._editingTextLayerId == null) txtPanel?.classList.add('hidden');
+        txtPanel?.classList.add('hidden');
       } else {
         shapesPanel?.classList.add('hidden');
         bgPanel?.classList.add('hidden');
@@ -4363,9 +4363,11 @@ class MillitonApp {
     if (this.state.tool === 'gradient') {
       this.pointerMode = 'gradient';
       const cfg = this.state.gradientConfig;
+      const lockAlphaEl = document.getElementById('grad-lock-alpha');
+      const lockAlpha = lockAlphaEl ? lockAlphaEl.checked : !!cfg.lockAlpha;
       this.state.gradientPreview = {
         type: cfg.type,
-        lockAlpha: !!cfg.lockAlpha,
+        lockAlpha,
         p0: [cx, cy],
         p1: [cx, cy],
         opacity: this.state.opacity,
