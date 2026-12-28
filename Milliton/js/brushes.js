@@ -100,7 +100,7 @@ const tipImageCache = new Map();
 const builtinMaskCache = new Map();
 const tintedStampCache = new Map();
 
-function buildBuiltinMask(kind, variant = 0) {
+export function buildBuiltinMask(kind, variant = 0) {
   const key = `${kind}|${variant}`;
   let c = builtinMaskCache.get(key);
   if (c) return c;
@@ -112,7 +112,12 @@ function buildBuiltinMask(kind, variant = 0) {
   const ctx = c.getContext('2d');
   const half = size / 2;
 
-  if (kind === 'soft') {
+  if (kind === 'round' || kind === 'dashed') {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(half, half, half * 0.82, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'soft') {
     // True Gaussian soft airbrush falloff
     const img = ctx.createImageData(size, size);
     const d = img.data;

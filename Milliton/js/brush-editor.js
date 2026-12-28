@@ -1,11 +1,14 @@
 // Milliton - Custom Brush Creator Modal (draw tip or import SVG/PNG + live test pad)
 
 import {
+  BUILTIN_BRUSHES,
   loadCustomBrushes,
   saveCustomBrushes,
   importBrushTipFile,
+  buildBuiltinMask,
+  renderBrushPreviewIcon,
   mulberry32,
-} from './brushes.js?v=20261227aa';
+} from './brushes.js?v=20261227ah';
 
 export class BrushEditorModal {
   constructor(onUpdated) {
@@ -25,6 +28,9 @@ export class BrushEditorModal {
     this.lastTestPt = null;
     this.undoStack = [];
     this.redoStack = [];
+    this.editingId = null;
+    this.editingOrigName = '';
+    this.listTab = 'custom'; // 'custom' | 'builtin'
 
     this.bindUI();
     this.clearTip(true, false);
@@ -139,8 +145,17 @@ export class BrushEditorModal {
       img.src = tipUrl;
     });
 
-    document.getElementById('be-btn-save')?.addEventListener('click', () => this.saveCurrentBrush());
+    document.getElementById('be-btn-save')?.addEventListener('click', () => this.saveCurrentBrush(false));
+    document.getElementById('be-btn-save-as-new')?.addEventListener('click', () => this.saveCurrentBrush(true));
     document.getElementById('be-btn-clear-test')?.addEventListener('click', () => this.clearTestPad());
+
+    this.modal.querySelectorAll('[data-be-list-tab]').forEach((tabBtn) => {
+      tabBtn.addEventListener('click', () => {
+        this.listTab = tabBtn.dataset.beListTab;
+        this.modal.querySelectorAll('[data-be-list-tab]').forEach((b) => b.classList.toggle('active', b === tabBtn));
+        this.renderSavedList();
+      });
+    });
 
     // Tip drawing events
     const getPos = (canvas, e) => {
@@ -257,7 +272,47 @@ export class BrushEditorModal {
     this.testCtx.clearRect(0, 0, this.testCanvas.width, this.testCanvas.height);
   }
 
-  open() {
+  open(initialBrush = null) {
+    this.undoStack = [];
+    this.redoStack = [];
+    const nameEl = document.getElementById('be-name');
+    const spEl = document.getElementById('be-spacing');
+    const scEl = document.getElementById('be-scatter');
+    const flEl = document.getElementById('be-follow');
+
+    if (initialBrush) {
+      const isCustom = initialBrush.kind === 'custom';
+      if (isCustom) {
+        this.editingId = initialBrush.id;
+        this.editingOrigName = initialBrush.name || '';
+        if (nameEl) nameEl.value = initialBrush.name || '';
+      } else {
+        this.editingId = null;
+        this.editingOrigName = '';
+        if (nameEl) nameEl.value = `${initialBrush.id.charAt(0).toUpperCase() + initialBrush.id.slice(1)} (2)`;
+      }
+      if (spEl) spEl.value = String(initialBrush.spacing ?? 0.22);
+      if (scEl) scEl.value = String(initialBrush.scatter ?? 0);
+      if (flEl) flEl.checked = !!initialBrush.angleFollow;
+
+      this.tipCtx.clearRect(0, 0, this.tipCanvas.width, this.tipCanvas.height);
+      if (initialBrush.tipDataUrl) {
+        const img = new Image();
+        img.onload = () => {
+          this.tipCtx.clearRect(0, 0, this.tipCanvas.width, this.tipCanvas.height);
+          this.tipCtx.drawImage(img, 0, 0, this.tipCanvas.width, this.tipCanvas.height);
+        };
+        img.src = initialBrush.tipDataUrl;
+      } else {
+        const mask = buildBuiltinMask(initialBrush.kind || 'round', 0);
+        this.tipCtx.drawImage(mask, 0, 0, this.tipCanvas.width, this.tipCanvas.height);
+      }
+    } else {
+      this.editingId = null;
+      this.editingOrigName = '';
+      if (nameEl) nameEl.value = '';
+    }
+
     this.renderSavedList();
     this.clearTestPad();
     this.modal.classList.remove('hidden');
@@ -267,10 +322,13 @@ export class BrushEditorModal {
     this.modal.classList.add('hidden');
   }
 
-  saveCurrentBrush() {
+  saveCurrentBrush(forceAsNew = false) {
     const nameEl = document.getElementById('be-name');
-    const name = (nameEl?.value || '').trim() || `Brush ${Date.now().toString().slice(-3)}`;
-    const spacing = Math.max(0.08, Math.min(2.0, parseFloat(document.getElementById('be-spacing')?.value) || 0.25));
+    let name = (nameEl?.value || '').trim() || `Brush ${Date.now().toString().slice(-3)}`;
+    if (forceAsNew && this.editingId && name === this.editingOrigName) {
+      name = `${name} (2)`;
+    }
+    const spacing = Math.max(0.05, Math.min(2.0, parseFloat(document.getElementById('be-spacing')?.value) || 0.22));
     const scatter = Math.max(0, Math.min(2.5, parseFloat(document.getElementById('be-scatter')?.value) || 0));
     const angleFollow = !!document.getElementById('be-follow')?.checked;
 
@@ -281,28 +339,61 @@ export class BrushEditorModal {
     out.getContext('2d').drawImage(this.tipCanvas, 0, 0, 128, 128);
     const tipDataUrl = out.toDataURL('image/png');
 
-    const list = loadCustomBrushes();
-    const brush = {
-      id: `custom_brush_${Date.now()}`,
-      name,
-      kind: 'custom',
-      tipDataUrl,
-      spacing,
-      scatter,
-      angleFollow,
-    };
-    list.push(brush);
+    const list = [...loadCustomBrushes()];
+    let savedId;
+    if (this.editingId && !forceAsNew) {
+      const idx = list.findIndex((x) => x.id === this.editingId);
+      if (idx >= 0) {
+        list[idx] = { ...list[idx], name, tipDataUrl, spacing, scatter, angleFollow };
+        savedId = list[idx].id;
+      }
+    }
+    if (!savedId) {
+      const brush = {
+        id: `custom_brush_${Date.now()}`,
+        name,
+        kind: 'custom',
+        tipDataUrl,
+        spacing,
+        scatter,
+        angleFollow,
+      };
+      list.push(brush);
+      savedId = brush.id;
+    }
+
     saveCustomBrushes(list);
+    this.editingId = null;
+    this.editingOrigName = '';
     if (nameEl) nameEl.value = '';
     this.renderSavedList();
-    if (this.onUpdated) this.onUpdated(brush.id);
+    if (this.onUpdated) this.onUpdated(savedId);
   }
 
   renderSavedList() {
     const el = document.getElementById('be-saved-list');
     if (!el) return;
-    const list = loadCustomBrushes();
     el.innerHTML = '';
+
+    if (this.listTab === 'builtin') {
+      for (const b of BUILTIN_BRUSHES) {
+        const row = document.createElement('div');
+        row.className = 'be-saved-row';
+        const niceName = b.id.charAt(0).toUpperCase() + b.id.slice(1);
+        row.innerHTML = `<span class="se-saved-preview">${renderBrushPreviewIcon(b)}</span><span style="flex:1;">${niceName}</span>`;
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.className = 'icon-btn';
+        edit.title = 'Editar / Guardar como nuevo';
+        edit.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>';
+        edit.addEventListener('click', () => this.open(b));
+        row.appendChild(edit);
+        el.appendChild(row);
+      }
+      return;
+    }
+
+    const list = loadCustomBrushes();
     if (list.length === 0) {
       el.innerHTML = '<div class="hint-text" style="padding:6px;">No custom brushes yet.</div>';
       return;
@@ -310,7 +401,13 @@ export class BrushEditorModal {
     for (const b of list) {
       const row = document.createElement('div');
       row.className = 'be-saved-row';
-      row.innerHTML = `<img src="${b.tipDataUrl}" class="brush-tip-thumb" alt="" /><span>${b.name}</span>`;
+      row.innerHTML = `<img src="${b.tipDataUrl}" class="brush-tip-thumb" alt="" /><span style="flex:1;">${b.name}</span>`;
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'icon-btn';
+      edit.title = 'Editar';
+      edit.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>';
+      edit.addEventListener('click', () => this.open(b));
       const del = document.createElement('button');
       del.type = 'button';
       del.className = 'flat-btn xs danger';
@@ -320,6 +417,7 @@ export class BrushEditorModal {
         this.renderSavedList();
         if (this.onUpdated) this.onUpdated(null);
       });
+      row.appendChild(edit);
       row.appendChild(del);
       el.appendChild(row);
     }

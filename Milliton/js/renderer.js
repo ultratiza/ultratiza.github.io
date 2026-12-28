@@ -7,7 +7,7 @@
 // - Cached sceneCanvas + screen-space point LOD decimation for smooth 60 FPS on large maps
 
 import { StrokeFlag, LayerEffectType } from './mlt-format.js';
-import { findBrushById, mulberry32, getTintedTipCanvas, getBuiltinTipCanvas } from './brushes.js?v=20261227aa';
+import { findBrushById, mulberry32, getTintedTipCanvas, getBuiltinTipCanvas } from './brushes.js?v=20261227ah';
 
 export function canvasToScreen(view, cx, cy) {
   const dx = cx - view.panCenter[0];

@@ -1239,6 +1239,64 @@ input[type="range"] {
   cursor: pointer;
 }
 
+.se-save-row {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+
+.shape-item {
+  position: relative;
+}
+
+.shape-edit-btn {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 17px;
+  height: 17px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  background: rgba(30, 30, 30, 0.85);
+  color: var(--text-dim);
+  border: 1px solid transparent;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 0.12s;
+  z-index: 2;
+}
+
+.shape-item:hover .shape-edit-btn,
+.shape-edit-btn:focus {
+  opacity: 1;
+}
+
+.shape-edit-btn:hover {
+  color: #ffffff;
+  border-color: var(--accent);
+  background: var(--bg-active);
+}
+
+.brush-preset-btn {
+  position: relative;
+}
+
+.brush-preset-btn:hover .shape-edit-btn {
+  opacity: 1;
+}
+
+.brush-preset-btn.brush-new-tile {
+  border-style: dashed;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.brush-preset-btn.brush-new-tile:hover {
+  background: rgba(104, 151, 207, 0.14);
+}
+
 .vsep {
   width: 1px;
   height: 16px;

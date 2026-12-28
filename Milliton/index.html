@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Milliton</title>
-  <link rel="stylesheet" href="styles.css?v=20261227af" />
+  <link rel="stylesheet" href="styles.css?v=20261227ah" />
 </head>
 <body>
   <div id="app">
@@ -62,6 +62,7 @@
           <button class="menu-trigger" data-i18n="menu_windows">Ventanas</button>
           <div class="menu-popup">
             <button data-toggle-panel="panel-tools" data-i18n="panel_tools">Herramientas</button>
+            <button data-toggle-panel="panel-brushes" data-i18n="lbl_brushes">Pinceles</button>
             <button data-toggle-panel="panel-brush" data-i18n="panel_brush">Pincel y Color</button>
             <button data-toggle-panel="panel-shapes" data-i18n="panel_shapes">Formas</button>
             <button data-toggle-panel="panel-battlegrid" data-i18n="panel_battlegrid">Grilla de batalla</button>
@@ -111,7 +112,31 @@
     <!-- PHOTOSHOP-STYLE TOOL FLYOUT POPUP -->
     <div id="tool-flyout" class="tool-flyout hidden"></div>
 
-    <!-- FLOATING PANEL: BRUSH & COLOR (CLOSED BY DEFAULT ON FIRST OPEN) -->
+    <!-- FLOATING PANEL: BRUSHES (AUTO-OPENS WHEN BRUSH TOOL IS ACTIVE) -->
+    <section id="panel-brushes" class="float-panel hidden" data-panel="panel-brushes" style="left: 68px; top: 40px; width: 224px; height: auto;">
+      <div class="fp-header" data-drag-handle>
+        <span class="fp-title" data-i18n="lbl_brushes">Pinceles</span>
+        <div class="fp-controls">
+          <button id="btn-open-brush-editor" class="fp-btn-text" data-i18n="btn_new_brush" title="Crear o importar pincel (SVG/PNG)">+ Pincel</button>
+          <button class="fp-btn" data-collapse title="Contraer">
+            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 5h6" stroke="currentColor" stroke-width="1.3"/></svg>
+          </button>
+          <button class="fp-btn" data-close title="Ocultar">
+            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.3"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="fp-body brush-panel-body">
+        <div id="brush-presets-grid" class="brush-presets-grid"></div>
+        <div class="inline-row" style="padding-top:4px;border-top:1px solid var(--border);">
+          <label class="chk"><input id="chk-pressure" type="checkbox" checked /> <span data-i18n="lbl_pressure">Presión</span></label>
+          <label class="chk"><input id="chk-smooth" type="checkbox" checked /> <span data-i18n="lbl_smooth">Suavizado</span></label>
+        </div>
+      </div>
+      <div class="fp-resize" data-resize-handle></div>
+    </section>
+
+    <!-- FLOATING PANEL: COLOR & SLIDERS (CLOSED BY DEFAULT ON FIRST OPEN) -->
     <section id="panel-brush" class="float-panel hidden" data-panel="panel-brush" style="right: 12px; top: 40px; width: 256px; height: auto;">
       <div class="fp-header" data-drag-handle>
         <span class="fp-title" data-i18n="panel_brush">Pincel y Color</span>
@@ -125,68 +150,43 @@
         </div>
       </div>
       <div class="fp-body brush-panel-body">
-        <div class="tabs" id="brush-panel-tabs">
-          <button type="button" class="tab-btn active" data-bp-tab="color" data-i18n="lbl_color_short">Color</button>
-          <button type="button" class="tab-btn" data-bp-tab="brush" data-i18n="tool_brush">Pincel</button>
-        </div>
-
-        <!-- TAB 1: COLOR -->
-        <div id="bp-tab-color" class="bp-tab-pane">
-          <div class="color-row">
-            <div class="dual-color-stack">
-              <div id="color-slot-secondary" class="color-slot-sec" data-i18n-title="tip_secondary_color" title="Color secundario (click para activar / X intercambiar)">
-                <input id="color-secondary-input" type="color" value="#ffffff" class="slot-color-input" />
-              </div>
-              <div id="color-slot-primary" class="color-slot-pri active" data-i18n-title="tip_primary_color" title="Color primario (click para activar)">
-                <input id="color-input" type="color" value="#1e293b" class="slot-color-input" />
-              </div>
-              <button id="btn-swap-colors" type="button" class="btn-swap-corner" data-i18n-title="tip_swap_colors" title="Intercambiar colores (X)">
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3h4v4"/><path d="M14 10l7-7"/><path d="M7 21H3v-4"/><path d="M10 14l-7 7"/></svg>
-              </button>
+        <div class="color-row">
+          <div class="dual-color-stack">
+            <div id="color-slot-secondary" class="color-slot-sec" data-i18n-title="tip_secondary_color" title="Color secundario (click para activar / X intercambiar)">
+              <input id="color-secondary-input" type="color" value="#ffffff" class="slot-color-input" />
             </div>
-            <div class="recent-wrap">
-              <span class="mini-label" data-i18n="lbl_recent_colors">Recientes</span>
-              <div id="recent-swatches" class="swatches recent-swatches"></div>
+            <div id="color-slot-primary" class="color-slot-pri active" data-i18n-title="tip_primary_color" title="Color primario (click para activar)">
+              <input id="color-input" type="color" value="#1e293b" class="slot-color-input" />
             </div>
+            <button id="btn-swap-colors" type="button" class="btn-swap-corner" data-i18n-title="tip_swap_colors" title="Intercambiar colores (X)">
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3h4v4"/><path d="M14 10l7-7"/><path d="M7 21H3v-4"/><path d="M10 14l-7 7"/></svg>
+            </button>
           </div>
-          <!-- FAST ONE-TOUCH INLINE HSV COLOR PICKER -->
-          <div class="hsv-picker-wrap">
-            <div id="hsv-sv-box" class="hsv-sv-box">
-              <div id="hsv-sv-thumb" class="hsv-sv-thumb"></div>
-            </div>
-            <div id="hsv-hue-bar" class="hsv-hue-bar">
-              <div id="hsv-hue-thumb" class="hsv-hue-thumb"></div>
-            </div>
-          </div>
-          <div class="palette-wrap">
-            <div class="palette-header">
-              <span class="mini-label" data-i18n="lbl_palette">Paleta</span>
-              <div class="palette-actions">
-                <button id="btn-palette-add" class="fp-btn-text" data-i18n-title="tip_palette_add" title="Agregar color actual">+</button>
-                <button id="btn-palette-del" class="fp-btn-text" data-i18n-title="tip_palette_del" title="Quitar color (o click derecho en un color)">-</button>
-              </div>
-            </div>
-            <div id="palette-swatches" class="swatches palette-swatches"></div>
+          <div class="recent-wrap">
+            <span class="mini-label" data-i18n="lbl_recent_colors">Recientes</span>
+            <div id="recent-swatches" class="swatches recent-swatches"></div>
           </div>
         </div>
-
-        <!-- TAB 2: BRUSHES & STROKE OPTIONS -->
-        <div id="bp-tab-brush" class="bp-tab-pane hidden">
-          <div class="brush-presets-wrap">
-            <div class="palette-header">
-              <span class="mini-label" data-i18n="lbl_brushes">Pinceles</span>
-              <button id="btn-open-brush-editor" class="fp-btn-text" data-i18n="btn_new_brush" title="Crear o importar pincel (SVG/PNG)">+ Pincel</button>
-            </div>
-            <div id="brush-presets-grid" class="brush-presets-grid"></div>
+        <!-- FAST ONE-TOUCH INLINE HSV COLOR PICKER -->
+        <div class="hsv-picker-wrap">
+          <div id="hsv-sv-box" class="hsv-sv-box">
+            <div id="hsv-sv-thumb" class="hsv-sv-thumb"></div>
           </div>
-          <div class="inline-row">
-            <label class="chk"><input id="chk-pressure" type="checkbox" checked /> <span data-i18n="lbl_pressure">Presión</span></label>
-            <label class="chk"><input id="chk-smooth" type="checkbox" checked /> <span data-i18n="lbl_smooth">Suavizado</span></label>
-            <label class="bg-mini"><span data-i18n="lbl_bg">Fondo</span> <input id="bg-color-input" type="color" value="#ffffff" /></label>
+          <div id="hsv-hue-bar" class="hsv-hue-bar">
+            <div id="hsv-hue-thumb" class="hsv-hue-thumb"></div>
           </div>
         </div>
+        <div class="palette-wrap">
+          <div class="palette-header">
+            <span class="mini-label" data-i18n="lbl_palette">Paleta</span>
+            <div class="palette-actions">
+              <button id="btn-palette-add" class="fp-btn-text" data-i18n-title="tip_palette_add" title="Agregar color actual">+</button>
+              <button id="btn-palette-del" class="fp-btn-text" data-i18n-title="tip_palette_del" title="Quitar color (o click derecho en un color)">-</button>
+            </div>
+          </div>
+          <div id="palette-swatches" class="swatches palette-swatches"></div>
+        </div>
 
-        <!-- ALWAYS-VISIBLE SIZE & OPACITY FOOTER -->
         <div class="bp-sliders-footer">
           <div class="slider-row">
             <div class="slider-label"><span data-i18n="lbl_size">Tamaño</span><span id="val-size">8 px</span></div>
@@ -195,6 +195,9 @@
           <div class="slider-row">
             <div class="slider-label"><span data-i18n="lbl_opacity">Opacidad</span><span id="val-opacity">100%</span></div>
             <input id="slider-opacity" type="range" min="5" max="100" value="100" />
+          </div>
+          <div class="inline-row" style="justify-content:flex-end;">
+            <label class="bg-mini"><span data-i18n="lbl_bg">Fondo</span> <input id="bg-color-input" type="color" value="#ffffff" /></label>
           </div>
         </div>
       </div>
@@ -944,10 +947,16 @@
             <label class="text-slider-row"><span class="text-lbl" data-i18n="text_spacing">Espaciado</span><input id="be-spacing" type="range" min="0.08" max="1.5" step="0.02" value="0.22" /></label>
             <label class="text-slider-row"><span class="text-lbl" data-i18n="be_scatter">Dispersión</span><input id="be-scatter" type="range" min="0" max="2" step="0.05" value="0" /></label>
             <label class="chk"><input id="be-follow" type="checkbox" /> <span data-i18n="be_follow">Rotar según dirección del trazo</span></label>
-            <button id="be-btn-save" class="flat-btn primary" data-i18n="be_save_btn">Guardar pincel</button>
+            <div class="se-save-row">
+              <button id="be-btn-save" class="flat-btn primary" style="flex:1;" data-i18n="be_save_btn">Guardar pincel</button>
+              <button id="be-btn-save-as-new" class="flat-btn" data-i18n="se_save_as_new">Guardar como nueva</button>
+            </div>
           </div>
           <div class="se-saved-header">
-            <span data-i18n="se_saved_list">Guardadas</span>
+            <div class="tabs" id="be-list-tabs" style="margin:0;flex:1;">
+              <button type="button" class="tab-btn active" data-be-list-tab="custom" data-i18n="tab_custom">Propias</button>
+              <button type="button" class="tab-btn" data-be-list-tab="builtin" data-i18n="se_tab_builtin">Predefinidas</button>
+            </div>
           </div>
           <div id="be-saved-list" class="se-saved-list"></div>
         </div>
@@ -1006,11 +1015,17 @@
               <option value="paint" data-i18n="tab_basic">Básicas</option>
               <option value="dnd">D&amp;D</option>
             </select>
-            <button id="se-btn-save" class="flat-btn primary" data-i18n="se_save_btn">Guardar forma</button>
+            <div class="se-save-row">
+              <button id="se-btn-save" class="flat-btn primary" style="flex:1;" data-i18n="se_save_btn">Guardar forma</button>
+              <button id="se-btn-save-as-new" class="flat-btn" data-i18n="se_save_as_new">Guardar como nueva</button>
+            </div>
           </div>
           <div class="se-saved-header">
-            <span data-i18n="se_saved_list">Guardadas</span>
-            <div>
+            <div class="tabs" id="se-list-tabs" style="margin:0;flex:1;">
+              <button type="button" class="tab-btn active" data-se-list-tab="custom" data-i18n="tab_custom">Propias</button>
+              <button type="button" class="tab-btn" data-se-list-tab="builtin" data-i18n="se_tab_builtin">Predefinidas</button>
+            </div>
+            <div style="display:flex;gap:3px;margin-left:6px;">
               <button id="se-btn-export" class="flat-btn sm" data-i18n="se_export">Exportar</button>
               <button id="se-btn-import" class="flat-btn sm" data-i18n="se_import">Importar</button>
             </div>
@@ -1021,6 +1036,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=20261227af"></script>
+  <script type="module" src="js/app.js?v=20261227ah"></script>
 </body>
 </html>

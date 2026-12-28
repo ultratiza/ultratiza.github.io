@@ -1,7 +1,7 @@
 // Milliton - Built-in Custom Shape Creator Modal
 // Supports multi-color shapes, fill bucket, filled primitives, symmetry, undo/redo, and keyboard shortcuts.
 
-import { loadCustomShapes, saveCustomShapes, renderShapeSvg } from './shapes.js?v=20261227ae';
+import { getAllShapes, loadCustomShapes, saveCustomShapes, renderShapeSvg } from './shapes.js?v=20261227ae';
 
 export class ShapeEditorModal {
   constructor(onShapesChanged) {
@@ -28,6 +28,8 @@ export class ShapeEditorModal {
     this.dragStart = null;
     this.hoverPt = null;
     this.editingId = null;
+    this.editingOrigName = '';
+    this.listTab = 'custom'; // 'custom' | 'builtin'
 
     this.bindEvents();
   }
@@ -137,7 +139,16 @@ export class ShapeEditorModal {
       this.render();
     });
 
-    document.getElementById('se-btn-save').addEventListener('click', () => this.saveCurrentShape());
+    document.getElementById('se-btn-save').addEventListener('click', () => this.saveCurrentShape(false));
+    document.getElementById('se-btn-save-as-new')?.addEventListener('click', () => this.saveCurrentShape(true));
+
+    this.modal.querySelectorAll('[data-se-list-tab]').forEach((tabBtn) => {
+      tabBtn.addEventListener('click', () => {
+        this.listTab = tabBtn.dataset.seListTab;
+        this.modal.querySelectorAll('[data-se-list-tab]').forEach((b) => b.classList.toggle('active', b === tabBtn));
+        this.refreshSavedList();
+      });
+    });
 
     document.getElementById('se-btn-export').addEventListener('click', () => {
       const shapes = loadCustomShapes();
@@ -210,15 +221,25 @@ export class ShapeEditorModal {
     this.modal.classList.remove('hidden');
     this.undoStack = [];
     this.redoStack = [];
-    if (initialShape) {
-      this.editingId = initialShape.id;
-      this.nameInput.value = initialShape.name;
-      this.categorySelect.value = initialShape.category || 'custom';
+    if (initialShape && Array.isArray(initialShape.paths) && initialShape.paths.length > 0) {
+      if (initialShape.isCustom) {
+        this.editingId = initialShape.id;
+        this.editingOrigName = initialShape.name || '';
+        this.nameInput.value = initialShape.name || '';
+        this.categorySelect.value = initialShape.category || 'custom';
+      } else {
+        // Built-in shape: load into editor ready to remix & save as a new custom shape!
+        this.editingId = null;
+        this.editingOrigName = '';
+        this.nameInput.value = `${initialShape.name || 'Forma'} (2)`;
+        this.categorySelect.value = 'custom';
+      }
       this.paths = JSON.parse(JSON.stringify(initialShape.paths)).map((p) => this.normalizeEntry(p));
       const hasColor = this.paths.some((p) => !!p.color);
       if (this.multicolorCheck) this.multicolorCheck.checked = hasColor;
     } else {
       this.editingId = null;
+      this.editingOrigName = '';
       this.nameInput.value = '';
       this.paths = [];
       if (this.multicolorCheck) this.multicolorCheck.checked = false;
@@ -480,13 +501,16 @@ export class ShapeEditorModal {
     }
   }
 
-  saveCurrentShape() {
+  saveCurrentShape(forceAsNew = false) {
     this.finishActivePolyline();
     if (this.paths.length === 0) {
       alert('Dibuja al menos un trazo antes de guardar la forma.');
       return;
     }
-    const name = this.nameInput.value.trim() || `Forma ${loadCustomShapes().length + 1}`;
+    let name = this.nameInput.value.trim() || `Forma ${loadCustomShapes().length + 1}`;
+    if (forceAsNew && this.editingId && name === this.editingOrigName) {
+      name = `${name} (2)`;
+    }
     const category = this.categorySelect.value || 'custom';
     const shapes = loadCustomShapes();
 
@@ -497,7 +521,7 @@ export class ShapeEditorModal {
         : entry.points
     );
 
-    if (this.editingId) {
+    if (this.editingId && !forceAsNew) {
       const idx = shapes.findIndex((s) => s.id === this.editingId);
       if (idx >= 0) {
         shapes[idx] = { ...shapes[idx], name, category, paths: JSON.parse(JSON.stringify(serializedPaths)) };
@@ -515,6 +539,7 @@ export class ShapeEditorModal {
 
     saveCustomShapes(shapes);
     this.editingId = null;
+    this.editingOrigName = '';
     this.nameInput.value = '';
     this.paths = [];
     this.undoStack = [];
@@ -525,6 +550,33 @@ export class ShapeEditorModal {
   }
 
   refreshSavedList() {
+    if (this.listTab === 'builtin') {
+      const builtins = getAllShapes().filter((s) => !s.isCustom && Array.isArray(s.paths) && s.paths.length > 0);
+      this.listEl.innerHTML = builtins
+        .map(
+          (s) => `
+        <div class="se-saved-item" data-id="${s.id}">
+          <div class="se-saved-preview">${renderShapeSvg(s, 24)}</div>
+          <div class="se-saved-meta">
+            <div class="se-saved-name">${s.name}</div>
+            <div class="se-saved-cat">${s.category === 'dnd' ? 'D&D' : 'Básicas'}</div>
+          </div>
+          <button class="icon-btn" data-se-edit-builtin="${s.id}" title="Editar / Guardar como nueva">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+          </button>
+        </div>`
+        )
+        .join('');
+
+      this.listEl.querySelectorAll('[data-se-edit-builtin]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const s = builtins.find((x) => x.id === btn.dataset.seEditBuiltin);
+          if (s) this.open(s);
+        });
+      });
+      return;
+    }
+
     const shapes = loadCustomShapes();
     if (shapes.length === 0) {
       this.listEl.innerHTML = '<div class="se-empty">Aún no tienes formas propias. ¡Dibuja una a la izquierda y guárdala!</div>';

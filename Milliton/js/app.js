@@ -13,7 +13,7 @@ import {
   screenToCanvas,
   getStrokeBounds,
   getImageLayerBounds,
-} from './renderer.js?v=20261227ac';
+} from './renderer.js?v=20261227ah';
 import {
   getAllShapes,
   findShapeById,
@@ -25,12 +25,12 @@ import {
   saveCustomShapes,
   renderShapeSvg,
 } from './shapes.js?v=20261227ae';
-import { ShapeEditorModal } from './shape-editor.js?v=20261227ae';
+import { ShapeEditorModal } from './shape-editor.js?v=20261227ag';
 import { PanelManager } from './panels.js?v=20261227c';
-import { t, getShapeLabel } from './i18n.js?v=20261227af';
+import { t, getShapeLabel } from './i18n.js?v=20261227ag';
 import { ToolbarManager } from './toolbar.js?v=20261227s';
-import { getAllBrushes, renderBrushPreviewIcon } from './brushes.js?v=20261227aa';
-import { BrushEditorModal } from './brush-editor.js?v=20261227ae';
+import { getAllBrushes, renderBrushPreviewIcon } from './brushes.js?v=20261227ah';
+import { BrushEditorModal } from './brush-editor.js?v=20261227ah';
 import {
   generateBattleGridPaths,
   drawExportBattleGrid,
@@ -1333,14 +1333,13 @@ class MillitonApp {
         if (btn.dataset.mobTool) {
           const toolId = btn.dataset.mobTool;
           const alreadyActive = this.state.tool === toolId;
-          const brushPanel = document.getElementById('panel-brush');
-          if (toolId === 'brush' && alreadyActive && brushPanel) {
-            // Tapping Brush again opens/closes the Brush presets tab for quick brush switching!
-            const wasOpen = brushPanel.classList.contains('mob-open');
+          const brushesPanel = document.getElementById('panel-brushes');
+          if (toolId === 'brush' && alreadyActive && brushesPanel) {
+            // Tapping Brush again opens/closes the Brushes drawer for quick brush switching!
+            const wasOpen = brushesPanel.classList.contains('mob-open');
             closeAllMobPanels();
             if (!wasOpen) {
-              setBrushPanelTab('brush');
-              openMobilePanel('panel-brush');
+              openMobilePanel('panel-brushes');
             }
             return;
           }
@@ -2850,32 +2849,45 @@ class MillitonApp {
       }
     } else {
       const shapesPanel = document.getElementById('panel-shapes');
+      const brushesPanel = document.getElementById('panel-brushes');
       const bgPanel = document.getElementById('panel-battlegrid');
       const txtPanel = document.getElementById('panel-text');
       const gradPanel = document.getElementById('panel-gradient');
-      if (tool === 'shape') {
+      if (tool === 'brush' || tool === 'ruler' || tool === 'symmetry') {
+        brushesPanel?.classList.remove('hidden', 'collapsed');
+        if (brushesPanel) this.panelManager.bringToFront(brushesPanel);
+        shapesPanel?.classList.add('hidden');
+        bgPanel?.classList.add('hidden');
+        gradPanel?.classList.add('hidden');
+        if (this._editingTextLayerId == null) txtPanel?.classList.add('hidden');
+      } else if (tool === 'shape') {
         shapesPanel?.classList.remove('hidden', 'collapsed');
         if (shapesPanel) this.panelManager.bringToFront(shapesPanel);
+        brushesPanel?.classList.add('hidden');
         bgPanel?.classList.add('hidden');
         gradPanel?.classList.add('hidden');
       } else if (tool === 'battlegrid') {
         bgPanel?.classList.remove('hidden', 'collapsed');
         if (bgPanel) this.panelManager.bringToFront(bgPanel);
+        brushesPanel?.classList.add('hidden');
         shapesPanel?.classList.add('hidden');
         gradPanel?.classList.add('hidden');
       } else if (tool === 'text') {
         txtPanel?.classList.remove('hidden', 'collapsed');
         if (txtPanel) this.panelManager.bringToFront(txtPanel);
+        brushesPanel?.classList.add('hidden');
         shapesPanel?.classList.add('hidden');
         bgPanel?.classList.add('hidden');
         gradPanel?.classList.add('hidden');
       } else if (tool === 'gradient') {
         gradPanel?.classList.remove('hidden', 'collapsed');
         if (gradPanel) this.panelManager.bringToFront(gradPanel);
+        brushesPanel?.classList.add('hidden');
         shapesPanel?.classList.add('hidden');
         bgPanel?.classList.add('hidden');
         txtPanel?.classList.add('hidden');
       } else {
+        brushesPanel?.classList.add('hidden');
         shapesPanel?.classList.add('hidden');
         bgPanel?.classList.add('hidden');
         gradPanel?.classList.add('hidden');
@@ -3182,6 +3194,7 @@ class MillitonApp {
     if (!grid) return;
     const lang = this.settings.lang || 'en';
     const all = getAllBrushes();
+    const editTip = t(lang, 'tip_edit_shape');
     grid.innerHTML = '';
     for (const b of all) {
       const btn = document.createElement('button');
@@ -3190,7 +3203,15 @@ class MillitonApp {
       btn.className = `brush-preset-btn${this.state.brushPreset === b.id ? ' active' : ''}`;
       const label = b.nameKey ? t(lang, b.nameKey) : b.name;
       btn.title = label;
-      btn.innerHTML = `${renderBrushPreviewIcon(b)}<span>${label}</span>`;
+      btn.innerHTML = `<span class="shape-edit-btn" title="${editTip}"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></span>${renderBrushPreviewIcon(b)}<span>${label}</span>`;
+      btn.querySelector('.shape-edit-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.brushEditor?.open(b);
+      });
+      btn.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        this.brushEditor?.open(b);
+      });
       btn.addEventListener('click', () => {
         this.state.brushPreset = b.id;
         grid.querySelectorAll('.brush-preset-btn').forEach((el) => {
@@ -3202,6 +3223,13 @@ class MillitonApp {
       });
       grid.appendChild(btn);
     }
+    const newBtn = document.createElement('button');
+    newBtn.type = 'button';
+    newBtn.className = 'brush-preset-btn brush-new-tile';
+    newBtn.title = t(lang, 'btn_new_brush');
+    newBtn.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>${t(lang, 'btn_new_shape_short')}</span>`;
+    newBtn.addEventListener('click', () => this.brushEditor?.open());
+    grid.appendChild(newBtn);
   }
 
   bindGradientPanel() {
@@ -3547,12 +3575,18 @@ class MillitonApp {
       return;
     }
 
+    const editTip = t(lang, 'tip_edit_shape');
     grid.innerHTML =
       shapes
         .map((s) => {
           const label = getShapeLabel(s, lang);
+          const canEdit = Array.isArray(s.paths) && s.paths.length > 0 && !s.isFreePolygon && !s.isBezier;
+          const editBtn = canEdit
+            ? `<span class="shape-edit-btn" data-edit-shape-id="${s.id}" title="${editTip}"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></span>`
+            : '';
           return `
       <button class="shape-item ${this.state.shapeId === s.id ? 'active' : ''}" data-shape-id="${s.id}" title="${label}">
+        ${editBtn}
         ${renderShapeSvg(s, 24)}
         <span class="shape-item-label">${label}</span>
       </button>`;
@@ -3561,7 +3595,22 @@ class MillitonApp {
 
     document.getElementById('btn-grid-new-shape')?.addEventListener('click', () => this.shapeEditor.open());
 
+    grid.querySelectorAll('.shape-edit-btn').forEach((eb) => {
+      eb.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const sh = findShapeById(eb.dataset.editShapeId);
+        if (sh) this.shapeEditor.open(sh);
+      });
+    });
+
     grid.querySelectorAll('.shape-item[data-shape-id]').forEach((btn) => {
+      btn.addEventListener('contextmenu', (e) => {
+        const sh = findShapeById(btn.dataset.shapeId);
+        if (sh && Array.isArray(sh.paths) && sh.paths.length > 0 && !sh.isFreePolygon && !sh.isBezier) {
+          e.preventDefault();
+          this.shapeEditor.open(sh);
+        }
+      });
       btn.addEventListener('click', () => {
         this.state.shapeId = btn.dataset.shapeId;
         this.setTool('shape');
