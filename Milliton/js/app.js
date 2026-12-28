@@ -4615,8 +4615,9 @@ class MillitonApp {
     );
   }
 
-  makeBrush(isEraser = false) {
-    const rgb = hexToRgb01(this.state.color);
+  makeBrush(isEraser = false, colorHex = null) {
+    const hex = colorHex || (this._useSecondaryDrawColor ? this.state.secondaryColor : this.state.color);
+    const rgb = hexToRgb01(hex || '#1e293b');
     const sz = isEraser ? this.state.eraserSize : this.state.brushSize;
     const a = isEraser ? 1.0 : this.state.opacity;
     return {
@@ -4690,7 +4691,15 @@ class MillitonApp {
     // Ignore clicks while Shift-resizing brush
     if (this.isShiftBrushSizing) return;
 
-    if (e.button !== 0) return;
+    const isRightClick = e.button === 2;
+    if (e.button !== 0 && !isRightClick) return;
+    if (
+      isRightClick &&
+      !['brush', 'ruler', 'symmetry', 'shape', 'battlegrid', 'bucket', 'eyedropper'].includes(this.state.tool)
+    ) {
+      return;
+    }
+    this._useSecondaryDrawColor = isRightClick;
 
     // Pointer tool (V): if selection exists -> transform handles or drag inside to move (click to cycle);
     // otherwise (no selection or clicked outside) -> drag pans the canvas, click picks/selects layer!
@@ -4755,20 +4764,30 @@ class MillitonApp {
       return;
     }
 
-    // Bucket fill (F)
+    // Bucket fill (F) — left-click uses primary color, right-click uses secondary color
     if (this.state.tool === 'bucket') {
-      this.bucketFillAt(sx, sy);
+      const fillHex = isRightClick ? this.state.secondaryColor : this.state.color;
+      this._useSecondaryDrawColor = false;
+      this.bucketFillAt(sx, sy, fillHex);
       return;
     }
 
-    // Eyedropper
+    // Eyedropper — left-click sets primary color, right-click sets secondary color
     if (this.state.tool === 'eyedropper') {
       const px = Math.floor(sx * this.renderer.dpr);
       const py = Math.floor(sy * this.renderer.dpr);
       const data = this.renderer.ctx.getImageData(px, py, 1, 1).data;
       const hex = rgb01ToHex([data[0] / 255, data[1] / 255, data[2] / 255]);
-      this.state.color = hex;
-      document.getElementById('color-input').value = hex;
+      if (isRightClick) {
+        this.state.secondaryColor = hex;
+        const secEl = document.getElementById('color-secondary-input');
+        if (secEl) secEl.value = hex;
+      } else {
+        this.state.color = hex;
+        document.getElementById('color-input').value = hex;
+        this.syncQuickSliders();
+      }
+      this._useSecondaryDrawColor = false;
       this.pushRecentColor(hex);
       this.setTool('brush');
       this.setStatus(`Color tomado: ${hex}`);
@@ -5368,10 +5387,11 @@ class MillitonApp {
           this.state.previewStrokes = [];
         }
       }
-      if (!isEraser) this.pushRecentColor(this.state.color);
+      if (!isEraser) this.pushRecentColor(this._useSecondaryDrawColor ? this.state.secondaryColor : this.state.color);
       this.state.workingStroke = null;
       this._liveImageErases = null;
       this._eraserHistoryPushed = false;
+      this._useSecondaryDrawColor = false;
       this.scheduleAutoSave();
       this.requestRender(true);
       return;
@@ -6166,7 +6186,7 @@ class MillitonApp {
     img.src = dataUrl;
   }
 
-  bucketFillAt(sx, sy) {
+  bucketFillAt(sx, sy, fillColorHex = null) {
     const w = this.renderer.width;
     const h = this.renderer.height;
     const startX = Math.floor(sx);
@@ -6241,7 +6261,8 @@ class MillitonApp {
     const layer = this.ensureActiveVectorLayer();
     this.pushHistory();
     const stepPx = filledCount > 200000 ? 4 : filledCount > 50000 ? 3 : 2;
-    const rgb = hexToRgb01(this.state.color);
+    const fillHex = fillColorHex || this.state.color;
+    const rgb = hexToRgb01(fillHex);
     const a = this.state.opacity;
     const radiusCanvas = Math.max(1, Math.round(stepPx * 0.85 * this.state.view.scale));
     const brushTemplate = {
@@ -6278,7 +6299,7 @@ class MillitonApp {
       }
     }
 
-    this.pushRecentColor(this.state.color);
+    this.pushRecentColor(fillHex);
     this.requestRender(true);
     this.setStatus(`Relleno aplicado (${strokesAdded} trazos).`);
   }
