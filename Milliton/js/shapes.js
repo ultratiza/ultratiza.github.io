@@ -587,20 +587,30 @@ export function generateShapePaths(shape, x0, y0, x1, y1, constrain = false) {
   const w = Math.max(1, maxX - minX);
   const h = Math.max(1, maxY - minY);
 
-  return shape.paths.map((poly) =>
-    poly.map(([nx, ny]) => [minX + nx * w, minY + ny * h])
-  );
+  return shape.paths.map((entry) => {
+    const isObj = !Array.isArray(entry) && entry && Array.isArray(entry.points);
+    const poly = isObj ? entry.points : entry;
+    const mapped = poly.map(([nx, ny]) => [minX + nx * w, minY + ny * h]);
+    if (isObj) {
+      return { points: mapped, color: entry.color || null, filled: !!entry.filled };
+    }
+    return mapped;
+  });
 }
 
 /**
  * Generates horizontal scanline vector fill paths inside any closed polygon(s),
  * so filled shapes are 100% native Milton vector strokes (infinite zoom + .mlt compatible).
+ * Supports both plain point arrays and { points, color, filled } objects.
  */
-export function generateFilledShapePaths(outlinePaths, brushRadiusCanvas) {
+export function generateFilledShapePaths(outlinePaths, brushRadiusCanvas, onlyMarkedFilled = false) {
   const step = Math.max(1, brushRadiusCanvas * 1.25);
   const fillPaths = [];
 
-  for (const poly of outlinePaths) {
+  for (const entry of outlinePaths) {
+    const isObj = !Array.isArray(entry) && entry && Array.isArray(entry.points);
+    if (onlyMarkedFilled && (!isObj || !entry.filled)) continue;
+    const poly = isObj ? entry.points : entry;
     if (!poly || poly.length < 3) continue;
     // Check if polygon is closed (or nearly closed)
     const first = poly[0];
@@ -630,7 +640,8 @@ export function generateFilledShapePaths(outlinePaths, brushRadiusCanvas) {
       xs.sort((a, b) => a - b);
       for (let k = 0; k + 1 < xs.length; k += 2) {
         if (xs[k + 1] - xs[k] > 0.5) {
-          fillPaths.push([[xs[k], y], [xs[k + 1], y]]);
+          const seg = [[xs[k], y], [xs[k + 1], y]];
+          fillPaths.push(isObj ? { points: seg, color: entry.color || null } : seg);
         }
       }
     }
@@ -641,6 +652,7 @@ export function generateFilledShapePaths(outlinePaths, brushRadiusCanvas) {
 
 /**
  * Convert an array of canvas strokes into a normalized custom shape definition.
+ * Preserves per-stroke colors automatically when strokes use multiple colors!
  */
 export function strokesToCustomShape(strokes, name, category = 'custom') {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -658,26 +670,37 @@ export function strokesToCustomShape(strokes, name, category = 'custom') {
   const ox = (size - w) / 2;
   const oy = (size - h) / 2;
 
-  const paths = strokes
-    .filter((s) => s.points && s.points.length >= 2)
-    .map((s) => {
-      // Subsample if huge
-      const step = Math.max(1, Math.floor(s.points.length / 80));
-      const pts = [];
-      for (let i = 0; i < s.points.length; i += step) {
-        const [x, y] = s.points[i];
-        pts.push([
-          Number((0.05 + ((x - minX + ox) / size) * 0.9).toFixed(4)),
-          Number((0.05 + ((y - minY + oy) / size) * 0.9).toFixed(4)),
-        ]);
-      }
-      const last = s.points[s.points.length - 1];
+  const strokeToHex = (s) => {
+    const c = s.brush?.color;
+    if (!c) return null;
+    const a = c[3] > 1e-4 ? c[3] : (s.brush?.alpha ?? 1);
+    const r = Math.round(Math.max(0, Math.min(1, a > 1e-4 && a < 0.9999 ? c[0] / a : c[0])) * 255);
+    const g = Math.round(Math.max(0, Math.min(1, a > 1e-4 && a < 0.9999 ? c[1] / a : c[1])) * 255);
+    const b = Math.round(Math.max(0, Math.min(1, a > 1e-4 && a < 0.9999 ? c[2] / a : c[2])) * 255);
+    return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+  };
+
+  const valid = strokes.filter((s) => s.points && s.points.length >= 2);
+  const uniqueColors = new Set(valid.map(strokeToHex).filter(Boolean));
+  const keepColors = uniqueColors.size > 1;
+
+  const paths = valid.map((s) => {
+    const step = Math.max(1, Math.floor(s.points.length / 80));
+    const pts = [];
+    for (let i = 0; i < s.points.length; i += step) {
+      const [x, y] = s.points[i];
       pts.push([
-        Number((0.05 + ((last[0] - minX + ox) / size) * 0.9).toFixed(4)),
-        Number((0.05 + ((last[1] - minY + oy) / size) * 0.9).toFixed(4)),
+        Number((0.05 + ((x - minX + ox) / size) * 0.9).toFixed(4)),
+        Number((0.05 + ((y - minY + oy) / size) * 0.9).toFixed(4)),
       ]);
-      return pts;
-    });
+    }
+    const last = s.points[s.points.length - 1];
+    pts.push([
+      Number((0.05 + ((last[0] - minX + ox) / size) * 0.9).toFixed(4)),
+      Number((0.05 + ((last[1] - minY + oy) / size) * 0.9).toFixed(4)),
+    ]);
+    return keepColors ? { points: pts, color: strokeToHex(s) } : pts;
+  });
 
   return {
     id: `custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -690,15 +713,19 @@ export function strokesToCustomShape(strokes, name, category = 'custom') {
 }
 
 /**
- * Render a crisp inline SVG preview icon for any built-in or custom shape.
+ * Render a crisp inline SVG preview icon for any built-in or custom shape (supports multicolor & filled paths).
  */
 export function renderShapeSvg(shape, size = 28) {
-  const pathStrings = (shape.paths || []).map((poly) => {
+  const pathStrings = (shape.paths || []).map((entry) => {
+    const isObj = !Array.isArray(entry) && entry && Array.isArray(entry.points);
+    const poly = isObj ? entry.points : entry;
     if (!poly || poly.length === 0) return '';
     const d = poly
       .map(([x, y], idx) => `${idx === 0 ? 'M' : 'L'}${(x * 24 + 2).toFixed(1)},${(y * 24 + 2).toFixed(1)}`)
       .join(' ');
-    return `<path d="${d}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
+    const strokeCol = isObj && entry.color ? entry.color : 'currentColor';
+    const fillCol = isObj && entry.filled ? strokeCol : 'none';
+    return `<path d="${d}" fill="${fillCol}" stroke="${strokeCol}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
   });
   return `<svg width="${size}" height="${size}" viewBox="0 0 28 28" xmlns="http://www.w3.org/2000/svg">${pathStrings.join('')}</svg>`;
 }

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Milliton</title>
-  <link rel="stylesheet" href="styles.css?v=20261227ad" />
+  <link rel="stylesheet" href="styles.css?v=20261227ae" />
 </head>
 <body>
   <div id="app">
@@ -126,7 +126,19 @@
       </div>
       <div class="fp-body">
         <div class="color-row">
-          <input id="color-input" type="color" value="#1e293b" class="main-color-input" />
+          <div class="dual-color-wrap">
+            <div id="color-slot-primary" class="color-slot active" data-i18n-title="tip_primary_color" title="Color primario (click para editar)">
+              <input id="color-input" type="color" value="#1e293b" class="slot-color-input" />
+              <span class="slot-badge">1</span>
+            </div>
+            <div id="color-slot-secondary" class="color-slot" data-i18n-title="tip_secondary_color" title="Color secundario (click para activar / X intercambiar)">
+              <input id="color-secondary-input" type="color" value="#ffffff" class="slot-color-input" />
+              <span class="slot-badge">2</span>
+            </div>
+            <button id="btn-swap-colors" type="button" class="btn-swap-colors" data-i18n-title="tip_swap_colors" title="Intercambiar colores (X)">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 16V4m0 0L3 8m4-4 4 4"/><path d="M17 8v12m0 0 4-4m-4 4-4-4"/></svg>
+            </button>
+          </div>
           <div class="recent-wrap">
             <span class="mini-label" data-i18n="lbl_recent_colors">Recientes</span>
             <div id="recent-swatches" class="swatches recent-swatches"></div>
@@ -812,9 +824,11 @@
       <div class="modal-body se-layout">
         <div class="se-left">
           <div class="se-toolbar">
-            <button class="flat-btn active" data-be-mode="draw" data-i18n="tool_brush">Pincel</button>
-            <button class="flat-btn" data-be-mode="erase" data-i18n="tool_eraser">Borrador</button>
-            <input id="be-tip-size" type="range" min="2" max="48" value="14" style="width:68px;" title="Tip draw size" />
+            <button class="flat-btn active" data-be-mode="draw" data-i18n="tool_brush" title="B">Pincel</button>
+            <button class="flat-btn" data-be-mode="erase" data-i18n="tool_eraser" title="E">Borrador</button>
+            <input id="be-tip-size" type="range" min="2" max="48" value="14" style="width:58px;" title="Tip draw size ([ / ])" />
+            <button id="be-btn-undo" class="flat-btn xs" data-i18n="se_undo" title="Ctrl+Z">Deshacer</button>
+            <button id="be-btn-redo" class="flat-btn xs" data-i18n="se_redo" title="Ctrl+Y">Rehacer</button>
             <button id="be-btn-import-svg" class="flat-btn primary sm" data-i18n="be_import_svg">Importar SVG/PNG</button>
             <input id="be-import-svg-file" type="file" accept=".svg,image/svg+xml,image/png,image/*" class="hidden" />
             <button id="be-btn-clear" class="flat-btn danger sm" data-i18n="se_clear">Limpiar</button>
@@ -858,13 +872,21 @@
       <div class="modal-body se-layout">
         <div class="se-left">
           <div class="se-toolbar">
-            <button class="flat-btn active" data-se-mode="line" data-i18n="se_polyline">Polilínea</button>
-            <button class="flat-btn" data-se-mode="freehand" data-i18n="se_freehand">Libre</button>
-            <button class="flat-btn" data-se-mode="rect" data-i18n="se_rect">Rectángulo</button>
-            <button class="flat-btn" data-se-mode="circle" data-i18n="se_circle">Círculo</button>
+            <button class="flat-btn active" data-se-mode="line" data-i18n="se_polyline" title="L">Polilínea</button>
+            <button class="flat-btn" data-se-mode="freehand" data-i18n="se_freehand" title="B">Libre</button>
+            <button class="flat-btn" data-se-mode="rect" data-i18n="se_rect" title="R">Rectángulo</button>
+            <button class="flat-btn" data-se-mode="circle" data-i18n="se_circle" title="C">Círculo</button>
+            <button class="flat-btn" data-se-mode="fill" data-i18n="se_fill" title="F">Rellenar</button>
             <span class="vsep"></span>
-            <button id="se-btn-undo" class="flat-btn" data-i18n="se_undo">Deshacer</button>
+            <button id="se-btn-undo" class="flat-btn" data-i18n="se_undo" title="Ctrl+Z">Deshacer</button>
+            <button id="se-btn-redo" class="flat-btn" data-i18n="se_redo" title="Ctrl+Y">Rehacer</button>
             <button id="se-btn-clear" class="flat-btn danger" data-i18n="se_clear">Limpiar</button>
+          </div>
+          <div class="se-controls se-color-row">
+            <label class="chk"><input id="se-multicolor" type="checkbox" /> <span data-i18n="se_multicolor">Multicolor</span></label>
+            <input id="se-color" type="color" value="#38bdf8" class="se-color-input" title="Color del trazo / relleno" />
+            <span class="vsep"></span>
+            <label class="chk"><input id="se-filled" type="checkbox" /> <span data-i18n="se_filled">Relleno</span></label>
           </div>
           <canvas id="shape-editor-canvas" width="360" height="360"></canvas>
           <div class="se-controls">
@@ -904,6 +926,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=20261227ad"></script>
+  <script type="module" src="js/app.js?v=20261227ae"></script>
 </body>
 </html>

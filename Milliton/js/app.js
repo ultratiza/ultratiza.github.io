@@ -24,13 +24,13 @@ import {
   loadCustomShapes,
   saveCustomShapes,
   renderShapeSvg,
-} from './shapes.js?v=20261226j';
-import { ShapeEditorModal } from './shape-editor.js';
+} from './shapes.js?v=20261227ae';
+import { ShapeEditorModal } from './shape-editor.js?v=20261227ae';
 import { PanelManager } from './panels.js?v=20261227c';
-import { t, getShapeLabel } from './i18n.js?v=20261227ad';
+import { t, getShapeLabel } from './i18n.js?v=20261227ae';
 import { ToolbarManager } from './toolbar.js?v=20261227s';
 import { getAllBrushes, renderBrushPreviewIcon } from './brushes.js?v=20261227aa';
-import { BrushEditorModal } from './brush-editor.js?v=20261227s';
+import { BrushEditorModal } from './brush-editor.js?v=20261227ae';
 import {
   generateBattleGridPaths,
   drawExportBattleGrid,
@@ -381,6 +381,8 @@ class MillitonApp {
       symmetry: { active: false, cx: 0, cy: 0, mode: 'vertical' },
       quickSlidersHidden: false,
       color: '#1e293b',
+      secondaryColor: '#ffffff',
+      activeColorSlot: 1, // 1 = primary, 2 = secondary
       brushSize: 8,
       brushPreset: 'round',
       eraserSize: 28,
@@ -2457,9 +2459,47 @@ class MillitonApp {
     document.getElementById('sel-to-shape').addEventListener('click', () => this.saveSelectionAsCustomShape());
     document.getElementById('sel-delete').addEventListener('click', () => this.deleteSelection());
 
-    // Brush & color controls + fast inline touch HSV picker + Brush presets + Illustrator Gradient panel
+    // Brush & color controls + Dual Primary/Secondary slots + fast inline touch HSV picker + Brush presets + Illustrator Gradient panel
     const colorInput = document.getElementById('color-input');
+    const secColorInput = document.getElementById('color-secondary-input');
+    const slotPrimary = document.getElementById('color-slot-primary');
+    const slotSecondary = document.getElementById('color-slot-secondary');
+    const swapBtn = document.getElementById('btn-swap-colors');
     this._hsv = { h: 215, s: 0.49, v: 0.23 };
+
+    const setActiveColorSlot = (slot) => {
+      this.state.activeColorSlot = slot === 2 ? 2 : 1;
+      slotPrimary?.classList.toggle('active', this.state.activeColorSlot === 1);
+      slotSecondary?.classList.toggle('active', this.state.activeColorSlot === 2);
+      const curHex = this.state.activeColorSlot === 2 ? this.state.secondaryColor : this.state.color;
+      this.syncHsvFromHex?.(curHex);
+      this.renderSwatches();
+    };
+    this.setActiveColorSlot = setActiveColorSlot;
+
+    this.swapPrimarySecondaryColors = () => {
+      const tmp = this.state.color;
+      this.state.color = this.state.secondaryColor;
+      this.state.secondaryColor = tmp;
+      if (colorInput) colorInput.value = this.state.color;
+      if (secColorInput) secColorInput.value = this.state.secondaryColor;
+      const curHex = this.state.activeColorSlot === 2 ? this.state.secondaryColor : this.state.color;
+      this.syncHsvFromHex?.(curHex);
+      this.syncQuickSliders();
+      this.renderSwatches();
+    };
+
+    slotPrimary?.addEventListener('pointerdown', () => setActiveColorSlot(1));
+    slotSecondary?.addEventListener('pointerdown', () => setActiveColorSlot(2));
+    swapBtn?.addEventListener('click', () => this.swapPrimarySecondaryColors());
+
+    secColorInput?.addEventListener('input', () => {
+      this.state.secondaryColor = secColorInput.value;
+      setActiveColorSlot(2);
+    });
+    secColorInput?.addEventListener('change', () => {
+      this.pushRecentColor(this.state.secondaryColor);
+    });
 
     const rgbToHsv = (r, g, b) => {
       const max = Math.max(r, g, b), min = Math.min(r, g, b);
@@ -2509,24 +2549,24 @@ class MillitonApp {
     };
     this.syncHsvFromHex(this.state.color);
 
-    const isSelectionMode = () =>
-      this.state.selection &&
-      (this.state.tool === 'pointer' ||
-        this.state.tool === 'select-rect' ||
-        this.state.tool === 'select-lasso' ||
-        this.state.tool === 'select-crop');
+    const isSelectionMode = () => !!this.state.selection;
 
     let hsvRecolorUndoPushed = false;
     const applyHsvColor = () => {
       const hex = hsvToHex(this._hsv.h, this._hsv.s, this._hsv.v);
-      this.state.color = hex;
-      colorInput.value = hex;
-      this.syncQuickSliders();
-      syncHsvUI();
-      if (isSelectionMode()) {
-        this.recolorSelection(hex, !hsvRecolorUndoPushed);
-        hsvRecolorUndoPushed = true;
+      if (this.state.activeColorSlot === 2) {
+        this.state.secondaryColor = hex;
+        if (secColorInput) secColorInput.value = hex;
+      } else {
+        this.state.color = hex;
+        colorInput.value = hex;
+        this.syncQuickSliders();
+        if (isSelectionMode()) {
+          this.recolorSelection(hex, !hsvRecolorUndoPushed);
+          hsvRecolorUndoPushed = true;
+        }
       }
+      syncHsvUI();
     };
 
     if (svBox) {
@@ -2577,7 +2617,7 @@ class MillitonApp {
     let colorInputRecolorUndoPushed = false;
     colorInput.addEventListener('input', () => {
       this.state.color = colorInput.value;
-      this.syncHsvFromHex(this.state.color);
+      setActiveColorSlot(1);
       this.syncQuickSliders();
       if (isSelectionMode()) {
         this.recolorSelection(this.state.color, !colorInputRecolorUndoPushed);
@@ -3014,29 +3054,33 @@ class MillitonApp {
   renderSwatches() {
     const recentEl = document.getElementById('recent-swatches');
     const paletteEl = document.getElementById('palette-swatches');
+    const activeHex = (this.state.activeColorSlot === 2 ? this.state.secondaryColor : this.state.color).toLowerCase();
+    const applySwatchColor = (hex) => {
+      if (this.state.activeColorSlot === 2) {
+        this.state.secondaryColor = hex;
+        const secEl = document.getElementById('color-secondary-input');
+        if (secEl) secEl.value = hex;
+        this.syncHsvFromHex?.(hex);
+        this.renderSwatches();
+      } else {
+        this.state.color = hex;
+        document.getElementById('color-input').value = hex;
+        this.syncHsvFromHex?.(hex);
+        this.syncQuickSliders();
+        this.renderSwatches();
+        if (this.state.selection) {
+          this.recolorSelection(hex, true);
+        }
+      }
+    };
     if (recentEl) {
       recentEl.innerHTML = '';
       this.state.recentColors.forEach((hex) => {
         const btn = document.createElement('button');
-        btn.className = `swatch${this.state.color.toLowerCase() === hex.toLowerCase() ? ' active' : ''}`;
+        btn.className = `swatch${activeHex === hex.toLowerCase() ? ' active' : ''}`;
         btn.style.background = hex;
         btn.title = hex;
-        btn.addEventListener('click', () => {
-          this.state.color = hex;
-          document.getElementById('color-input').value = hex;
-          this.syncHsvFromHex?.(hex);
-          this.syncQuickSliders();
-          this.renderSwatches();
-          if (
-            this.state.selection &&
-            (this.state.tool === 'pointer' ||
-              this.state.tool === 'select-rect' ||
-              this.state.tool === 'select-lasso' ||
-              this.state.tool === 'select-crop')
-          ) {
-            this.recolorSelection(hex, true);
-          }
-        });
+        btn.addEventListener('click', () => applySwatchColor(hex));
         recentEl.appendChild(btn);
       });
     }
@@ -3045,7 +3089,7 @@ class MillitonApp {
       paletteEl.innerHTML = '';
       this.state.palette.forEach((hex, idx) => {
         const btn = document.createElement('button');
-        btn.className = `swatch${this.state.color.toLowerCase() === hex.toLowerCase() ? ' active' : ''}`;
+        btn.className = `swatch${activeHex === hex.toLowerCase() ? ' active' : ''}`;
         btn.style.background = hex;
         btn.title = `${hex}`;
         btn.addEventListener('click', () => {
@@ -3055,20 +3099,7 @@ class MillitonApp {
             this.renderSwatches();
             return;
           }
-          this.state.color = hex;
-          document.getElementById('color-input').value = hex;
-          this.syncHsvFromHex?.(hex);
-          this.syncQuickSliders();
-          this.renderSwatches();
-          if (
-            this.state.selection &&
-            (this.state.tool === 'pointer' ||
-              this.state.tool === 'select-rect' ||
-              this.state.tool === 'select-lasso' ||
-              this.state.tool === 'select-crop')
-          ) {
-            this.recolorSelection(hex, true);
-          }
+          applySwatchColor(hex);
         });
         btn.addEventListener('contextmenu', (e) => {
           e.preventDefault();
@@ -3435,26 +3466,37 @@ class MillitonApp {
     const grid = document.getElementById('shapes-grid');
     const lang = this.settings.lang || 'es';
     const shapes = getAllShapes().filter((s) => s.category === this.state.shapeCategory);
+    const isCustomTab = this.state.shapeCategory === 'custom';
+    const newTileHtml = `
+      <button type="button" class="shape-item shape-new-tile" id="btn-grid-new-shape" title="${t(lang, 'btn_create_shape_cta')}">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        <span class="shape-item-label">${t(lang, 'btn_new_shape_short')}</span>
+      </button>`;
+
     if (shapes.length === 0) {
-      grid.innerHTML = `<div style="grid-column:1/-1;font-size:11px;color:#9a9a9a;padding:8px;text-align:center;">
-        ${t(lang, 'shapes_empty')}
+      grid.innerHTML = `<div class="shapes-empty-box">
+        <div>${t(lang, 'shapes_empty')}</div>
+        ${isCustomTab ? `<button type="button" id="btn-empty-new-shape" class="flat-btn primary sm">${t(lang, 'btn_create_shape_cta')}</button>` : ''}
       </div>`;
+      document.getElementById('btn-empty-new-shape')?.addEventListener('click', () => this.shapeEditor.open());
       return;
     }
-    grid.innerHTML = shapes
-      .map(
-        (s) => {
+
+    grid.innerHTML =
+      shapes
+        .map((s) => {
           const label = getShapeLabel(s, lang);
           return `
       <button class="shape-item ${this.state.shapeId === s.id ? 'active' : ''}" data-shape-id="${s.id}" title="${label}">
         ${renderShapeSvg(s, 24)}
         <span class="shape-item-label">${label}</span>
       </button>`;
-        }
-      )
-      .join('');
+        })
+        .join('') + (isCustomTab ? newTileHtml : '');
 
-    grid.querySelectorAll('.shape-item').forEach((btn) => {
+    document.getElementById('btn-grid-new-shape')?.addEventListener('click', () => this.shapeEditor.open());
+
+    grid.querySelectorAll('.shape-item[data-shape-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.state.shapeId = btn.dataset.shapeId;
         this.setTool('shape');
@@ -5241,13 +5283,14 @@ class MillitonApp {
   updateShapePreview(cx, cy, constrain) {
     const shape = findShapeById(this.state.shapeId);
     let paths = generateShapePaths(shape, this.dragOriginCanvas[0], this.dragOriginCanvas[1], cx, cy, constrain);
+    const getPts = (entry) => (Array.isArray(entry) ? entry : entry.points);
 
-    // Apply shape rotation (shapeAngleDeg) + canvas orientation alignment around shape center
+    // Apply shape rotation (shapeAngleDeg) around shape center
     const rad = ((this.state.shapeAngleDeg || 0) * Math.PI) / 180;
     if (Math.abs(rad) > 1e-4 && paths.length > 0) {
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      for (const poly of paths) {
-        for (const [px, py] of poly) {
+      for (const entry of paths) {
+        for (const [px, py] of getPts(entry)) {
           if (px < minX) minX = px;
           if (py < minY) minY = py;
           if (px > maxX) maxX = px;
@@ -5258,28 +5301,47 @@ class MillitonApp {
       const midY = (minY + maxY) / 2;
       const cos = Math.cos(rad);
       const sin = Math.sin(rad);
-      paths = paths.map((poly) =>
-        poly.map(([px, py]) => {
+      paths = paths.map((entry) => {
+        const rotPts = getPts(entry).map(([px, py]) => {
           const rx = px - midX;
           const ry = py - midY;
           return [midX + rx * cos - ry * sin, midY + rx * sin + ry * cos];
-        })
-      );
+        });
+        return Array.isArray(entry) ? rotPts : { ...entry, points: rotPts };
+      });
     }
 
-    const brush = this.makeBrush(false);
+    const baseBrush = this.makeBrush(false);
+    const hasPerPathFill = paths.some((e) => !Array.isArray(e) && e.filled);
     if (this.state.shapeFilled) {
-      paths = generateFilledShapePaths(paths, brush.radius);
+      paths = generateFilledShapePaths(paths, baseBrush.radius, false);
+    } else if (hasPerPathFill) {
+      paths = generateFilledShapePaths(paths, baseBrush.radius, true);
     }
+
     const layer = this.ensureActiveVectorLayer();
-    this.state.previewStrokes = paths.map((pts) => ({
-      id: -1,
-      brush,
-      flags: 0,
-      points: pts,
-      pressures: pts.map(() => 1.0),
-      layerId: layer.id,
-    }));
+    const alpha = this.state.opacity;
+    this.state.previewStrokes = paths.map((entry) => {
+      const pts = getPts(entry);
+      const customHex = !Array.isArray(entry) && entry.color ? entry.color : null;
+      let strokeBrush = baseBrush;
+      if (customHex) {
+        const [r, g, b] = hexToRgb01(customHex);
+        strokeBrush = {
+          ...baseBrush,
+          color: [r * alpha, g * alpha, b * alpha, alpha],
+          alpha,
+        };
+      }
+      return {
+        id: -1,
+        brush: strokeBrush,
+        flags: 0,
+        points: pts,
+        pressures: pts.map(() => 1.0),
+        layerId: layer.id,
+      };
+    });
     this.requestRender(false);
   }
 
@@ -6524,6 +6586,15 @@ class MillitonApp {
         return;
       }
 
+      if (this.shapeEditor?.isOpen()) {
+        this.shapeEditor.handleKeyDown(e);
+        return;
+      }
+      if (this.brushEditor?.isOpen()) {
+        this.brushEditor.handleKeyDown(e);
+        return;
+      }
+
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') {
         return;
       }
@@ -6702,6 +6773,7 @@ class MillitonApp {
       else if (k === 'j') this.setTool('gradient');
       else if (k === 'u') this.setTool('shape');
       else if (k === 'h') this.setTool('pan');
+      else if (k === 'x') this.swapPrimarySecondaryColors?.();
       else if (k === '[') this.adjustActiveBrushSize(-3);
       else if (k === ']') this.adjustActiveBrushSize(3);
     });

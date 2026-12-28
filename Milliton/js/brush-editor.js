@@ -23,9 +23,81 @@ export class BrushEditorModal {
     this.lastTipPt = null;
     this.isTesting = false;
     this.lastTestPt = null;
+    this.undoStack = [];
+    this.redoStack = [];
 
     this.bindUI();
-    this.clearTip(true);
+    this.clearTip(true, false);
+  }
+
+  isOpen() {
+    return !!(this.modal && !this.modal.classList.contains('hidden'));
+  }
+
+  setMode(mode) {
+    this.mode = mode;
+    this.modal.querySelectorAll('[data-be-mode]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.beMode === mode);
+    });
+  }
+
+  pushUndoSnapshot() {
+    const imgData = this.tipCtx.getImageData(0, 0, this.tipCanvas.width, this.tipCanvas.height);
+    this.undoStack.push(imgData);
+    if (this.undoStack.length > 35) this.undoStack.shift();
+    this.redoStack = [];
+  }
+
+  undo() {
+    if (this.undoStack.length === 0) return;
+    this.redoStack.push(this.tipCtx.getImageData(0, 0, this.tipCanvas.width, this.tipCanvas.height));
+    const prev = this.undoStack.pop();
+    this.tipCtx.putImageData(prev, 0, 0);
+  }
+
+  redo() {
+    if (this.redoStack.length === 0) return;
+    this.undoStack.push(this.tipCtx.getImageData(0, 0, this.tipCanvas.width, this.tipCanvas.height));
+    const next = this.redoStack.pop();
+    this.tipCtx.putImageData(next, 0, 0);
+  }
+
+  handleKeyDown(e) {
+    if (!this.isOpen()) return false;
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) {
+      return false;
+    }
+    const ctrl = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
+    if (ctrl && k === 'z' && !e.shiftKey) {
+      e.preventDefault();
+      this.undo();
+      return true;
+    }
+    if ((ctrl && k === 'y') || (ctrl && e.shiftKey && k === 'z')) {
+      e.preventDefault();
+      this.redo();
+      return true;
+    }
+    if (!ctrl && !e.altKey) {
+      if (k === 'b') { e.preventDefault(); this.setMode('draw'); return true; }
+      if (k === 'e') { e.preventDefault(); this.setMode('erase'); return true; }
+      if (e.key === '[') {
+        e.preventDefault();
+        this.tipBrushSize = Math.max(2, this.tipBrushSize - 3);
+        const sl = document.getElementById('be-tip-size');
+        if (sl) sl.value = String(this.tipBrushSize);
+        return true;
+      }
+      if (e.key === ']') {
+        e.preventDefault();
+        this.tipBrushSize = Math.min(48, this.tipBrushSize + 3);
+        const sl = document.getElementById('be-tip-size');
+        if (sl) sl.value = String(this.tipBrushSize);
+        return true;
+      }
+    }
+    return false;
   }
 
   bindUI() {
@@ -35,13 +107,12 @@ export class BrushEditorModal {
     });
 
     this.modal.querySelectorAll('[data-be-mode]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.mode = btn.dataset.beMode;
-        this.modal.querySelectorAll('[data-be-mode]').forEach((b) => b.classList.toggle('active', b === btn));
-      });
+      btn.addEventListener('click', () => this.setMode(btn.dataset.beMode));
     });
 
-    document.getElementById('be-btn-clear')?.addEventListener('click', () => this.clearTip(false));
+    document.getElementById('be-btn-undo')?.addEventListener('click', () => this.undo());
+    document.getElementById('be-btn-redo')?.addEventListener('click', () => this.redo());
+    document.getElementById('be-btn-clear')?.addEventListener('click', () => this.clearTip(false, true));
     document.getElementById('be-tip-size')?.addEventListener('input', (e) => {
       this.tipBrushSize = parseInt(e.target.value, 10) || 14;
     });
@@ -56,6 +127,7 @@ export class BrushEditorModal {
       if (!tipUrl) return;
       const img = new Image();
       img.onload = () => {
+        this.pushUndoSnapshot();
         this.tipCtx.clearRect(0, 0, this.tipCanvas.width, this.tipCanvas.height);
         this.tipCtx.drawImage(img, 0, 0, this.tipCanvas.width, this.tipCanvas.height);
         const nameInp = document.getElementById('be-name');
@@ -81,6 +153,7 @@ export class BrushEditorModal {
 
     this.tipCanvas.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      this.pushUndoSnapshot();
       this.isDrawingTip = true;
       this.tipCanvas.setPointerCapture(e.pointerId);
       const pt = getPos(this.tipCanvas, e);
@@ -167,7 +240,8 @@ export class BrushEditorModal {
     }
   }
 
-  clearTip(withDefaultDot = false) {
+  clearTip(withDefaultDot = false, recordUndo = true) {
+    if (recordUndo) this.pushUndoSnapshot();
     this.tipCtx.clearRect(0, 0, this.tipCanvas.width, this.tipCanvas.height);
     if (withDefaultDot) {
       this.tipCtx.fillStyle = '#ffffff';
