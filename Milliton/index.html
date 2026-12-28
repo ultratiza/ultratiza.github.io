@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Milliton</title>
-  <link rel="stylesheet" href="styles.css?v=20261227t" />
+  <link rel="stylesheet" href="styles.css?v=20261227ad" />
 </head>
 <body>
   <div id="app">
@@ -439,6 +439,9 @@
         <span id="selection-info" class="fp-title" data-i18n="panel_selection">Selección</span>
       </div>
       <div class="fp-body sel-body">
+        <label id="sel-color-wrap" class="sel-color-wrap" data-i18n-title="sel_color_tip" title="Cambiar color de la selección">
+          <input id="sel-color" type="color" value="#1e293b" />
+        </label>
         <button id="mob-sel-ratio" class="flat-btn mob-only" data-i18n="lbl_ratio">Proporción</button>
         <button id="sel-distort" class="flat-btn" data-i18n="sel_distort" title="Deformar esquinas libremente (Shift+Esquina)">Deformar</button>
         <button id="sel-copy" class="flat-btn" data-i18n="sel_copy">Copiar</button>
@@ -901,6 +904,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=20261227ac"></script>
+  <script type="module" src="js/app.js?v=20261227ad"></script>
 </body>
 </html>

@@ -171,6 +171,7 @@ export const TRANSLATIONS = {
 
     // Selection bar
     lbl_ratio: 'Proporción',
+    sel_color_tip: 'Cambiar color de la selección',
     sel_distort: 'Deformar',
     sel_copy: 'Copiar',
     sel_dup: 'Duplicar',
@@ -415,6 +416,7 @@ export const TRANSLATIONS = {
     lbl_ratio: 'Ratio',
     sel_distort: 'Distort',
     sel_copy: 'Copy',
+    sel_color_tip: 'Change selection color',
     sel_dup: 'Duplicate',
     sel_flip_h: 'Flip H',
     sel_flip_v: 'Flip V',
@@ -652,6 +654,7 @@ export const TRANSLATIONS = {
     btn_sel_canvas: 'Sel. tela',
 
     lbl_ratio: 'Proporção',
+    sel_color_tip: 'Alterar cor da seleção',
     sel_distort: 'Deformar',
     sel_copy: 'Copiar',
     sel_dup: 'Duplicar',

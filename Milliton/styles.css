@@ -1078,6 +1078,33 @@ input[type="range"] {
   white-space: nowrap;
 }
 
+.sel-color-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg-header);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sel-color-wrap:hover {
+  border-color: var(--accent);
+}
+
+.sel-color-wrap input[type="color"] {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
 .vsep {
   width: 1px;
   height: 16px;

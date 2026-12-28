@@ -27,7 +27,7 @@ import {
 } from './shapes.js?v=20261226j';
 import { ShapeEditorModal } from './shape-editor.js';
 import { PanelManager } from './panels.js?v=20261227c';
-import { t, getShapeLabel } from './i18n.js?v=20261227u';
+import { t, getShapeLabel } from './i18n.js?v=20261227ad';
 import { ToolbarManager } from './toolbar.js?v=20261227s';
 import { getAllBrushes, renderBrushPreviewIcon } from './brushes.js?v=20261227aa';
 import { BrushEditorModal } from './brush-editor.js?v=20261227s';
@@ -2431,6 +2431,20 @@ class MillitonApp {
     document.getElementById('btn-shape-rot-r').addEventListener('click', () => setShapeAngle(this.state.shapeAngleDeg + 15));
 
     // Selection floating bar
+    const selColorInput = document.getElementById('sel-color');
+    if (selColorInput) {
+      let selColorUndoPushed = false;
+      selColorInput.addEventListener('input', () => {
+        this.recolorSelection(selColorInput.value, !selColorUndoPushed);
+        selColorUndoPushed = true;
+      });
+      selColorInput.addEventListener('change', () => {
+        if (selColorUndoPushed) {
+          this.pushRecentColor(selColorInput.value);
+          selColorUndoPushed = false;
+        }
+      });
+    }
     document.getElementById('mob-sel-ratio').addEventListener('click', (e) => {
       this.state.mobLockSelRatio = !this.state.mobLockSelRatio;
       e.currentTarget.classList.toggle('active', this.state.mobLockSelRatio);
@@ -2495,12 +2509,24 @@ class MillitonApp {
     };
     this.syncHsvFromHex(this.state.color);
 
+    const isSelectionMode = () =>
+      this.state.selection &&
+      (this.state.tool === 'pointer' ||
+        this.state.tool === 'select-rect' ||
+        this.state.tool === 'select-lasso' ||
+        this.state.tool === 'select-crop');
+
+    let hsvRecolorUndoPushed = false;
     const applyHsvColor = () => {
       const hex = hsvToHex(this._hsv.h, this._hsv.s, this._hsv.v);
       this.state.color = hex;
       colorInput.value = hex;
       this.syncQuickSliders();
       syncHsvUI();
+      if (isSelectionMode()) {
+        this.recolorSelection(hex, !hsvRecolorUndoPushed);
+        hsvRecolorUndoPushed = true;
+      }
     };
 
     if (svBox) {
@@ -2514,11 +2540,12 @@ class MillitonApp {
       svBox.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         draggingSv = true;
+        hsvRecolorUndoPushed = false;
         svBox.setPointerCapture(e.pointerId);
         updateSv(e);
       });
       svBox.addEventListener('pointermove', (e) => { if (draggingSv) updateSv(e); });
-      const endSv = () => { if (draggingSv) { draggingSv = false; this.pushRecentColor(this.state.color); } };
+      const endSv = () => { if (draggingSv) { draggingSv = false; hsvRecolorUndoPushed = false; this.pushRecentColor(this.state.color); } };
       svBox.addEventListener('pointerup', endSv);
       svBox.addEventListener('pointercancel', endSv);
     }
@@ -2533,11 +2560,12 @@ class MillitonApp {
       hueBar.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         draggingHue = true;
+        hsvRecolorUndoPushed = false;
         hueBar.setPointerCapture(e.pointerId);
         updateHue(e);
       });
       hueBar.addEventListener('pointermove', (e) => { if (draggingHue) updateHue(e); });
-      const endHue = () => { if (draggingHue) { draggingHue = false; this.pushRecentColor(this.state.color); } };
+      const endHue = () => { if (draggingHue) { draggingHue = false; hsvRecolorUndoPushed = false; this.pushRecentColor(this.state.color); } };
       hueBar.addEventListener('pointerup', endHue);
       hueBar.addEventListener('pointercancel', endHue);
     }
@@ -2546,10 +2574,21 @@ class MillitonApp {
     this.renderBrushPresetsGrid();
     this.bindGradientPanel();
 
+    let colorInputRecolorUndoPushed = false;
     colorInput.addEventListener('input', () => {
       this.state.color = colorInput.value;
       this.syncHsvFromHex(this.state.color);
       this.syncQuickSliders();
+      if (isSelectionMode()) {
+        this.recolorSelection(this.state.color, !colorInputRecolorUndoPushed);
+        colorInputRecolorUndoPushed = true;
+      }
+    });
+    colorInput.addEventListener('change', () => {
+      if (colorInputRecolorUndoPushed) {
+        this.pushRecentColor(this.state.color);
+        colorInputRecolorUndoPushed = false;
+      }
     });
 
     document.getElementById('btn-palette-add').addEventListener('click', () => {
@@ -2985,8 +3024,18 @@ class MillitonApp {
         btn.addEventListener('click', () => {
           this.state.color = hex;
           document.getElementById('color-input').value = hex;
+          this.syncHsvFromHex?.(hex);
           this.syncQuickSliders();
           this.renderSwatches();
+          if (
+            this.state.selection &&
+            (this.state.tool === 'pointer' ||
+              this.state.tool === 'select-rect' ||
+              this.state.tool === 'select-lasso' ||
+              this.state.tool === 'select-crop')
+          ) {
+            this.recolorSelection(hex, true);
+          }
         });
         recentEl.appendChild(btn);
       });
@@ -3008,8 +3057,18 @@ class MillitonApp {
           }
           this.state.color = hex;
           document.getElementById('color-input').value = hex;
+          this.syncHsvFromHex?.(hex);
           this.syncQuickSliders();
           this.renderSwatches();
+          if (
+            this.state.selection &&
+            (this.state.tool === 'pointer' ||
+              this.state.tool === 'select-rect' ||
+              this.state.tool === 'select-lasso' ||
+              this.state.tool === 'select-crop')
+          ) {
+            this.recolorSelection(hex, true);
+          }
         });
         btn.addEventListener('contextmenu', (e) => {
           e.preventDefault();
@@ -5849,12 +5908,106 @@ class MillitonApp {
     if (ic > 0) parts.push(`${ic} imagen${ic > 1 ? 'es' : ''}`);
     document.getElementById('selection-info').textContent = parts.join(' + ');
     document.getElementById('sel-to-shape').classList.toggle('hidden', sc === 0);
+    const selColorWrap = document.getElementById('sel-color-wrap');
+    const selColorInput = document.getElementById('sel-color');
+    if (selColorWrap && selColorInput) {
+      const selHex = this.getSelectionPrimaryColor();
+      selColorWrap.classList.toggle('hidden', !selHex);
+      if (selHex) selColorInput.value = selHex;
+    }
     const btnDist = document.getElementById('sel-distort');
     if (btnDist) {
       btnDist.classList.toggle('hidden', sc === 0);
       btnDist.classList.toggle('active', !!this.state.selection.distortQuad);
     }
     bar.classList.remove('hidden');
+  }
+
+  getSelectionPrimaryColor() {
+    if (!this.state.selection) return null;
+    const { strokeIds, imageLayerIds } = this.state.selection;
+    if (strokeIds.size > 0) {
+      for (const layer of this.state.layers) {
+        if (layer.type !== 'vector') continue;
+        for (const s of layer.strokes || []) {
+          if (strokeIds.has(s.id) && (s.flags & StrokeFlag.ERASER) === 0 && s.brush?.color) {
+            const c = s.brush.color;
+            const a = c[3] > 1e-4 ? c[3] : (s.brush.alpha ?? 1);
+            const r = a > 1e-4 && a < 0.9999 ? c[0] / a : c[0];
+            const g = a > 1e-4 && a < 0.9999 ? c[1] / a : c[1];
+            const b = a > 1e-4 && a < 0.9999 ? c[2] / a : c[2];
+            return rgb01ToHex([
+              Math.max(0, Math.min(1, r)),
+              Math.max(0, Math.min(1, g)),
+              Math.max(0, Math.min(1, b)),
+            ]);
+          }
+        }
+      }
+    }
+    if (imageLayerIds.size > 0) {
+      for (const id of imageLayerIds) {
+        const l = this.getLayerById(id);
+        if (l && l.textMeta && l.textMeta.color) return l.textMeta.color;
+      }
+    }
+    return null;
+  }
+
+  recolorSelection(hex, pushUndo = true) {
+    if (!this.state.selection || !hex) return;
+    const { strokeIds, imageLayerIds } = this.state.selection;
+    const [r, g, b] = hexToRgb01(hex);
+    let changed = false;
+
+    if (strokeIds.size > 0) {
+      if (pushUndo) this.pushHistory();
+      for (const layer of this.state.layers) {
+        if (layer.type !== 'vector' || !layer.strokes || layer.strokes.length === 0) continue;
+        let layerHit = false;
+        for (const s of layer.strokes) {
+          if (strokeIds.has(s.id) && (s.flags & StrokeFlag.ERASER) === 0) {
+            layerHit = true;
+            break;
+          }
+        }
+        if (!layerHit) continue;
+        // Copy-on-Write: replace layer.strokes and matched stroke objects so undo snapshots keep original colors!
+        layer.strokes = layer.strokes.map((s) => {
+          if (!strokeIds.has(s.id) || (s.flags & StrokeFlag.ERASER) !== 0) return s;
+          const a = s.brush?.color?.[3] > 0 ? s.brush.color[3] : (s.brush?.alpha ?? 1);
+          changed = true;
+          return {
+            ...s,
+            brush: {
+              ...s.brush,
+              color: [r * a, g * a, b * a, a],
+              alpha: a,
+            },
+          };
+        });
+      }
+    }
+
+    // If a live editable text layer is selected, update its text color cleanly through the Text panel
+    if (imageLayerIds.size > 0 && this._editingTextLayerId != null && imageLayerIds.has(this._editingTextLayerId)) {
+      const txtColorEl = document.getElementById('text-color');
+      if (txtColorEl && txtColorEl.value.toLowerCase() !== hex.toLowerCase()) {
+        txtColorEl.value = hex;
+        txtColorEl.dispatchEvent(new Event('input', { bubbles: true }));
+        changed = true;
+      }
+    }
+
+    const selColorInput = document.getElementById('sel-color');
+    if (selColorInput && selColorInput.value.toLowerCase() !== hex.toLowerCase()) {
+      selColorInput.value = hex;
+    }
+
+    if (changed) {
+      this.requestRender(true);
+      this.scheduleAutoSave();
+    }
   }
 
   enterDistortMode() {
