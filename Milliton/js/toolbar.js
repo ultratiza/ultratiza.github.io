@@ -1,6 +1,6 @@
 // Milliton - Photoshop-style Grouped Flyout Toolbar & Visual Drag-and-Drop Customizer
 
-import { t } from './i18n.js?v=20261227m';
+import { t } from './i18n.js?v=20261227ai';
 
 const TOOLBAR_KEY = 'milliton_toolbar_v2';
 
@@ -21,7 +21,15 @@ export const TOOL_DEFS = {
     id: 'eraser',
     key: 'E',
     titleKey: 'tool_eraser',
+    group: 'eraser',
     svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>',
+  },
+  smudge: {
+    id: 'smudge',
+    key: 'D',
+    titleKey: 'tool_smudge',
+    group: 'eraser',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.7 6.3 9.4a7.5 7.5 0 1 0 11.4 0L12 2.7Z"/><path d="M9.5 14.5a3.2 3.2 0 0 0 4.5 1.2" opacity="0.65"/></svg>',
   },
   'select-rect': {
     id: 'select-rect',
@@ -109,7 +117,7 @@ export const TOOL_DEFS = {
 const DEFAULT_SLOTS = [
   ['pointer'],
   ['brush'],
-  ['eraser'],
+  ['eraser', 'smudge'],
   ['select-rect', 'select-lasso', 'select-crop'],
   ['shape', 'battlegrid'],
   ['ruler', 'symmetry'],
@@ -168,6 +176,10 @@ export class ToolbarManager {
             if (id === 'gradient') {
               const bSlot = slots.find((s) => s.includes('bucket'));
               if (bSlot) { bSlot.push('gradient'); continue; }
+            }
+            if (id === 'smudge') {
+              const eSlot = slots.find((s) => s.includes('eraser'));
+              if (eSlot) { eSlot.push('smudge'); continue; }
             }
             slots.push([id]);
           }

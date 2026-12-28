@@ -13,7 +13,7 @@ import {
   screenToCanvas,
   getStrokeBounds,
   getImageLayerBounds,
-} from './renderer.js?v=20261227ah';
+} from './renderer.js?v=20261227ai';
 import {
   getAllShapes,
   findShapeById,
@@ -27,8 +27,8 @@ import {
 } from './shapes.js?v=20261227ae';
 import { ShapeEditorModal } from './shape-editor.js?v=20261227ag';
 import { PanelManager } from './panels.js?v=20261227c';
-import { t, getShapeLabel } from './i18n.js?v=20261227ag';
-import { ToolbarManager } from './toolbar.js?v=20261227s';
+import { t, getShapeLabel } from './i18n.js?v=20261227ai';
+import { ToolbarManager } from './toolbar.js?v=20261227ai';
 import { getAllBrushes, renderBrushPreviewIcon } from './brushes.js?v=20261227ah';
 import { BrushEditorModal } from './brush-editor.js?v=20261227ah';
 import {
@@ -386,6 +386,8 @@ class MillitonApp {
       brushSize: 8,
       brushPreset: 'round',
       eraserSize: 28,
+      eraserPreset: 'round', // 'round' | 'soft' | 'flat' | 'charcoal' | 'stroke'
+      smudgePreview: null,
       opacity: 1.0,
       gradientPreview: null,
       gradientConfig: {
@@ -1334,11 +1336,12 @@ class MillitonApp {
           const toolId = btn.dataset.mobTool;
           const alreadyActive = this.state.tool === toolId;
           const brushesPanel = document.getElementById('panel-brushes');
-          if (toolId === 'brush' && alreadyActive && brushesPanel) {
-            // Tapping Brush again opens/closes the Brushes drawer for quick brush switching!
+          if ((toolId === 'brush' || toolId === 'eraser') && alreadyActive && brushesPanel) {
+            // Tapping Brush or Eraser again opens/closes its presets drawer!
             const wasOpen = brushesPanel.classList.contains('mob-open');
             closeAllMobPanels();
             if (!wasOpen) {
+              this.syncBrushesPanelMode?.(toolId === 'eraser');
               openMobilePanel('panel-brushes');
             }
             return;
@@ -2442,7 +2445,7 @@ class MillitonApp {
     });
     document.getElementById('qs-size').addEventListener('input', (e) => {
       const v = parseInt(e.target.value, 10);
-      if (this.state.tool === 'eraser') this.state.eraserSize = v;
+      if (this.state.tool === 'eraser' || this.state.tool === 'smudge') this.state.eraserSize = v;
       else this.state.brushSize = v;
       this.syncQuickSliders();
       this.requestRender(false);
@@ -2673,6 +2676,7 @@ class MillitonApp {
 
     document.getElementById('btn-open-brush-editor')?.addEventListener('click', () => this.brushEditor?.open());
     this.renderBrushPresetsGrid();
+    this.renderEraserPresetsGrid();
     this.bindGradientPanel();
 
     let colorInputRecolorUndoPushed = false;
@@ -2717,7 +2721,7 @@ class MillitonApp {
     const sliderSize = document.getElementById('slider-size');
     sliderSize.addEventListener('input', () => {
       const v = parseInt(sliderSize.value, 10);
-      if (this.state.tool === 'eraser') this.state.eraserSize = v;
+      if (this.state.tool === 'eraser' || this.state.tool === 'smudge') this.state.eraserSize = v;
       else this.state.brushSize = v;
       this.syncQuickSliders();
       this.requestRender(false);
@@ -2761,8 +2765,8 @@ class MillitonApp {
   }
 
   syncQuickSliders() {
-    const isDrawingTool = ['brush', 'eraser', 'shape', 'battlegrid', 'ruler', 'symmetry', 'text', 'bucket'].includes(this.state.tool);
-    const sz = this.state.tool === 'eraser' ? this.state.eraserSize : this.state.brushSize;
+    const isDrawingTool = ['brush', 'eraser', 'smudge', 'shape', 'battlegrid', 'ruler', 'symmetry', 'text', 'bucket'].includes(this.state.tool);
+    const sz = this.state.tool === 'eraser' || this.state.tool === 'smudge' ? this.state.eraserSize : this.state.brushSize;
     const op = Math.round(this.state.opacity * 100);
 
     document.getElementById('slider-size').value = sz;
@@ -2853,7 +2857,8 @@ class MillitonApp {
       const bgPanel = document.getElementById('panel-battlegrid');
       const txtPanel = document.getElementById('panel-text');
       const gradPanel = document.getElementById('panel-gradient');
-      if (tool === 'brush' || tool === 'ruler' || tool === 'symmetry') {
+      if (tool === 'brush' || tool === 'eraser' || tool === 'ruler' || tool === 'symmetry') {
+        this.syncBrushesPanelMode(tool === 'eraser');
         brushesPanel?.classList.remove('hidden', 'collapsed');
         if (brushesPanel) this.panelManager.bringToFront(brushesPanel);
         shapesPanel?.classList.add('hidden');
@@ -3230,6 +3235,49 @@ class MillitonApp {
     newBtn.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>${t(lang, 'btn_new_shape_short')}</span>`;
     newBtn.addEventListener('click', () => this.brushEditor?.open());
     grid.appendChild(newBtn);
+  }
+
+  syncBrushesPanelMode(isEraserMode) {
+    const lang = this.settings.lang || 'en';
+    const titleEl = document.getElementById('panel-brushes-title');
+    const newBtn = document.getElementById('btn-open-brush-editor');
+    const brushGrid = document.getElementById('brush-presets-grid');
+    const eraserGrid = document.getElementById('eraser-presets-grid');
+    if (titleEl) titleEl.textContent = t(lang, isEraserMode ? 'lbl_erasers' : 'lbl_brushes');
+    newBtn?.classList.toggle('hidden', !!isEraserMode);
+    brushGrid?.classList.toggle('hidden', !!isEraserMode);
+    eraserGrid?.classList.toggle('hidden', !isEraserMode);
+  }
+
+  renderEraserPresetsGrid() {
+    const grid = document.getElementById('eraser-presets-grid');
+    if (!grid) return;
+    const lang = this.settings.lang || 'en';
+    const defs = [
+      { id: 'round', key: 'eraser_hard', svg: '<svg width="20" height="20" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" fill="currentColor"/></svg>' },
+      { id: 'soft', key: 'eraser_soft', svg: '<svg width="20" height="20" viewBox="0 0 24 24"><defs><radialGradient id="eg-soft"><stop offset="0%" stop-color="currentColor" stop-opacity="1"/><stop offset="100%" stop-color="currentColor" stop-opacity="0"/></radialGradient></defs><circle cx="12" cy="12" r="9" fill="url(#eg-soft)"/></svg>' },
+      { id: 'flat', key: 'eraser_flat', svg: '<svg width="20" height="20" viewBox="0 0 24 24"><rect x="4" y="9" width="16" height="6" rx="1" fill="currentColor" transform="rotate(-30 12 12)"/></svg>' },
+      { id: 'charcoal', key: 'eraser_textured', svg: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="8" cy="14" r="2.2" opacity="0.8"/><circle cx="12" cy="11" r="2.6" opacity="0.65"/><circle cx="16" cy="10" r="2" opacity="0.85"/><circle cx="15" cy="15" r="1.5" opacity="0.55"/></svg>' },
+      { id: 'stroke', key: 'eraser_stroke', svg: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 17 Q12 7 20 14" stroke-dasharray="3 2.5"/><path d="M9 9l6 6M15 9l-6 6" stroke="#c95858" stroke-width="2"/></svg>' },
+    ];
+    grid.innerHTML = '';
+    for (const d of defs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.eraserId = d.id;
+      btn.className = `brush-preset-btn${this.state.eraserPreset === d.id ? ' active' : ''}`;
+      const label = t(lang, d.key);
+      btn.title = label;
+      btn.innerHTML = `${d.svg}<span>${label}</span>`;
+      btn.addEventListener('click', () => {
+        this.state.eraserPreset = d.id;
+        grid.querySelectorAll('.brush-preset-btn').forEach((el) => {
+          el.classList.toggle('active', el.dataset.eraserId === d.id);
+        });
+        if (this.state.tool !== 'eraser') this.setTool('eraser');
+      });
+      grid.appendChild(btn);
+    }
   }
 
   bindGradientPanel() {
@@ -4750,6 +4798,20 @@ class MillitonApp {
       }
     }
 
+    // Blur / Smudge tool (D): live feathered Gaussian blur + directional smear committed as attached layer
+    if (this.state.tool === 'smudge') {
+      this.startSmudgeStroke(sx, sy);
+      return;
+    }
+
+    // Vector Stroke Eraser (eraserPreset === 'stroke'): erases whole touched vector strokes cleanly!
+    if (this.state.tool === 'eraser' && this.state.eraserPreset === 'stroke') {
+      this.pointerMode = 'stroke-erase';
+      this._strokeErasePushed = false;
+      this.eraseVectorStrokesAt(cx, cy);
+      return;
+    }
+
     // Brush / Eraser / Ruler / Symmetry drawing
     if (
       this.state.tool === 'brush' ||
@@ -4766,7 +4828,7 @@ class MillitonApp {
       this.state.workingStroke = {
         id: this.nextStrokeId++,
         brush: this.makeBrush(isEraser),
-        brushPreset: isEraser ? 'round' : this.state.brushPreset,
+        brushPreset: isEraser ? this.state.eraserPreset : this.state.brushPreset,
         flags: isEraser ? StrokeFlag.ERASER : 0,
         points: [startPt],
         pressures: [pressure],
@@ -4970,7 +5032,7 @@ class MillitonApp {
     if (this.isShiftBrushSizing) {
       const dx = sx - this.shiftSizeOriginX;
       const nextSize = Math.max(1, Math.min(150, Math.round(this.shiftSizeStart + dx * 0.35)));
-      if (this.state.tool === 'eraser') this.state.eraserSize = nextSize;
+      if (this.state.tool === 'eraser' || this.state.tool === 'smudge') this.state.eraserSize = nextSize;
       else this.state.brushSize = nextSize;
       this.syncQuickSliders();
       this.requestRender(false);
@@ -5013,6 +5075,16 @@ class MillitonApp {
       this.state.view.angle = this.rotateStartAngle + dx * 0.008;
       this.updateViewStatus();
       this.requestRender();
+      return;
+    }
+
+    if (this.pointerMode === 'smudge' && this._smudgeCtx) {
+      this.stepSmudgeStroke(sx, sy);
+      return;
+    }
+
+    if (this.pointerMode === 'stroke-erase') {
+      this.eraseVectorStrokesAt(cx, cy);
       return;
     }
 
@@ -5224,6 +5296,17 @@ class MillitonApp {
       const p = this._pointerPending;
       this._pointerPending = null;
       this.pickLayerAt(p.sx, p.sy, p.cx, p.cy);
+      return;
+    }
+
+    if (mode === 'smudge' && this._smudgeCtx) {
+      this.commitSmudgeStroke();
+      return;
+    }
+
+    if (mode === 'stroke-erase') {
+      this._strokeErasePushed = false;
+      this.scheduleAutoSave();
       return;
     }
 
@@ -5671,6 +5754,227 @@ class MillitonApp {
     } else {
       this.setStatus(`Layer: "${picked.name}"`);
     }
+  }
+
+  eraseVectorStrokesAt(cx, cy) {
+    const layer = this.getActiveLayer();
+    if (!layer || layer.type !== 'vector' || this.isLayerEffectivelyLocked(layer)) return;
+    if (!layer.strokes || layer.strokes.length === 0) return;
+    const hitR = Math.max(4, this.state.eraserSize) * this.state.view.scale;
+    const hitRSq = hitR * hitR;
+    let removed = false;
+    const kept = [];
+    for (const s of layer.strokes) {
+      if ((s.flags & StrokeFlag.ERASER) !== 0) {
+        kept.push(s);
+        continue;
+      }
+      if (!s._bounds) s._bounds = getStrokeBounds(s);
+      const b = s._bounds;
+      if (cx < b.minX - hitR || cx > b.maxX + hitR || cy < b.minY - hitR || cy > b.maxY + hitR) {
+        kept.push(s);
+        continue;
+      }
+      let touched = false;
+      const pts = s.points || [];
+      const pad = hitR + (s.brush?.radius || 0);
+      const padSq = pad * pad;
+      for (let i = 0; i < pts.length; i++) {
+        const dx = pts[i][0] - cx;
+        const dy = pts[i][1] - cy;
+        if (dx * dx + dy * dy <= padSq) {
+          touched = true;
+          break;
+        }
+      }
+      if (touched) {
+        removed = true;
+      } else {
+        kept.push(s);
+      }
+    }
+    if (removed) {
+      if (!this._strokeErasePushed) {
+        this.pushHistory();
+        this._strokeErasePushed = true;
+      }
+      layer.strokes = kept;
+      this.requestRender(true);
+    }
+  }
+
+  startSmudgeStroke(sx, sy) {
+    const w = this.renderer.width;
+    const h = this.renderer.height;
+    if (w < 2 || h < 2) return;
+    if (this.renderer.sceneDirty) {
+      this.renderer.renderSceneToCache(this.state);
+    }
+
+    // Prepare blurred source snapshot + live transparent overlay canvas
+    const blurCanvas = document.createElement('canvas');
+    blurCanvas.width = w;
+    blurCanvas.height = h;
+    const bctx = blurCanvas.getContext('2d');
+    const radius = Math.max(6, this.state.eraserSize);
+    const blurPx = Math.max(3, Math.min(20, Math.round(radius * 0.35)));
+    bctx.filter = `blur(${blurPx}px)`;
+    bctx.drawImage(this.renderer.sceneCanvas, 0, 0, w, h);
+    bctx.filter = 'none';
+
+    const workCanvas = document.createElement('canvas');
+    workCanvas.width = w;
+    workCanvas.height = h;
+    const wctx = workCanvas.getContext('2d', { alpha: true });
+
+    // Reusable radial soft mask stamp canvas
+    const dabSize = Math.max(16, Math.ceil(radius * 2.4));
+    const dabCanvas = document.createElement('canvas');
+    dabCanvas.width = dabSize;
+    dabCanvas.height = dabSize;
+
+    this.pointerMode = 'smudge';
+    this._smudgeCtx = {
+      w,
+      h,
+      radius,
+      strength: Math.max(0.15, Math.min(1, this.state.opacity)),
+      blurCanvas,
+      workCanvas,
+      wctx,
+      dabCanvas,
+      dabSize,
+      lastPt: [sx, sy],
+      bounds: { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity },
+      stamped: false,
+    };
+    this.state.smudgePreview = { canvas: workCanvas };
+    this._stampSmudgeDab(sx, sy, 0, 0);
+    this.requestRender(false);
+  }
+
+  _stampSmudgeDab(sx, sy, dirX, dirY) {
+    const sc = this._smudgeCtx;
+    if (!sc) return;
+    const { dabCanvas, dabSize, blurCanvas, wctx, radius, strength } = sc;
+    const dctx = dabCanvas.getContext('2d', { alpha: true });
+    const half = dabSize / 2;
+
+    dctx.clearRect(0, 0, dabSize, dabSize);
+    // Sample from blurred scene slightly offset backward along drag direction for a true smudge/blur blend!
+    const pull = Math.min(radius * 0.38, Math.hypot(dirX, dirY) * 0.45);
+    const len = Math.hypot(dirX, dirY) || 1;
+    const sampleX = sx - (dirX / len) * pull;
+    const sampleY = sy - (dirY / len) * pull;
+
+    dctx.globalCompositeOperation = 'source-over';
+    dctx.drawImage(blurCanvas, sampleX - half, sampleY - half, dabSize, dabSize, 0, 0, dabSize, dabSize);
+
+    // Mask with smooth Gaussian radial falloff so every dab blends invisibly
+    dctx.globalCompositeOperation = 'destination-in';
+    const grad = dctx.createRadialGradient(half, half, 0, half, half, half);
+    grad.addColorStop(0, `rgba(255,255,255,${Math.min(1, strength * 0.85)})`);
+    grad.addColorStop(0.55, `rgba(255,255,255,${Math.min(1, strength * 0.45)})`);
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    dctx.fillStyle = grad;
+    dctx.fillRect(0, 0, dabSize, dabSize);
+    dctx.globalCompositeOperation = 'source-over';
+
+    wctx.drawImage(dabCanvas, sx - half, sy - half);
+    sc.stamped = true;
+    sc.bounds.minX = Math.min(sc.bounds.minX, sx - half);
+    sc.bounds.minY = Math.min(sc.bounds.minY, sy - half);
+    sc.bounds.maxX = Math.max(sc.bounds.maxX, sx + half);
+    sc.bounds.maxY = Math.max(sc.bounds.maxY, sy + half);
+  }
+
+  stepSmudgeStroke(sx, sy) {
+    const sc = this._smudgeCtx;
+    if (!sc) return;
+    const [lx, ly] = sc.lastPt;
+    const dx = sx - lx;
+    const dy = sy - ly;
+    const dist = Math.hypot(dx, dy);
+    const step = Math.max(2, sc.radius * 0.25);
+    if (dist < step) return;
+    const steps = Math.min(60, Math.ceil(dist / step));
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      this._stampSmudgeDab(lx + dx * t, ly + dy * t, dx, dy);
+    }
+    sc.lastPt = [sx, sy];
+    this.requestRender(false);
+  }
+
+  commitSmudgeStroke() {
+    const sc = this._smudgeCtx;
+    this._smudgeCtx = null;
+    this.state.smudgePreview = null;
+    if (!sc || !sc.stamped) {
+      this.requestRender(false);
+      return;
+    }
+
+    const bx = Math.max(0, Math.floor(sc.bounds.minX));
+    const by = Math.max(0, Math.floor(sc.bounds.minY));
+    const ex = Math.min(sc.w, Math.ceil(sc.bounds.maxX));
+    const ey = Math.min(sc.h, Math.ceil(sc.bounds.maxY));
+    const bw = ex - bx;
+    const bh = ey - by;
+    if (bw < 2 || bh < 2) {
+      this.requestRender(false);
+      return;
+    }
+
+    const crop = document.createElement('canvas');
+    crop.width = bw;
+    crop.height = bh;
+    crop.getContext('2d', { alpha: true }).drawImage(sc.workCanvas, bx, by, bw, bh, 0, 0, bw, bh);
+    const dataUrl = crop.toDataURL('image/png');
+
+    const [cxMid, cyMid] = screenToCanvas(this.state.view, bx + bw / 2, by + bh / 2);
+    const cw = bw * this.state.view.scale;
+    const ch = bh * this.state.view.scale;
+
+    let owner = this.getActiveLayer();
+    if (!owner || owner.type === 'group' || this.isLayerEffectivelyLocked(owner)) {
+      owner = this.ensureActiveVectorLayer();
+    }
+    if (owner.attachedLayerId != null) {
+      owner = this.getLayerById(owner.attachedLayerId) || owner;
+    }
+
+    const img = new Image();
+    img.onload = () => {
+      this.pushHistory();
+      const id = this.nextLayerId++;
+      const layer = {
+        id,
+        type: 'image',
+        name: 'Smudge',
+        visible: true,
+        alpha: 1.0,
+        locked: false,
+        parentId: owner.parentId ?? null,
+        attachedLayerId: owner.id,
+        x: cxMid - cw / 2,
+        y: cyMid - ch / 2,
+        width: cw,
+        height: ch,
+        rotation: this.state.view.angle,
+        flipX: false,
+        flipY: false,
+        dataUrl,
+        _img: img,
+      };
+      // Insert right after the owner layer so it blends cleanly in layer order
+      const ownerIdx = this.state.layers.findIndex((l) => l.id === owner.id);
+      if (ownerIdx >= 0) this.state.layers.splice(ownerIdx + 1, 0, layer);
+      else this.state.layers.push(layer);
+      this.scheduleAutoSave();
+      this.requestRender(true);
+    };
+    img.src = dataUrl;
   }
 
   bucketFillAt(sx, sy) {
@@ -6885,6 +7189,7 @@ class MillitonApp {
       else if (k === 't') this.setTool('text');
       else if (k === 'f') this.setTool('bucket');
       else if (k === 'j') this.setTool('gradient');
+      else if (k === 'd') this.setTool('smudge');
       else if (k === 'u') this.setTool('shape');
       else if (k === 'h') this.setTool('pan');
       else if (k === 'x') this.swapPrimarySecondaryColors?.();
@@ -6939,7 +7244,7 @@ class MillitonApp {
   }
 
   adjustActiveBrushSize(delta) {
-    if (this.state.tool === 'eraser') {
+    if (this.state.tool === 'eraser' || this.state.tool === 'smudge') {
       this.state.eraserSize = Math.max(1, Math.min(150, this.state.eraserSize + delta));
     } else {
       this.state.brushSize = Math.max(1, Math.min(150, this.state.brushSize + delta));

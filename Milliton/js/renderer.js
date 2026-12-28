@@ -312,7 +312,13 @@ export class CanvasRenderer {
     ctx.drawImage(this.sceneCanvas, 0, 0);
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
-    // 4. Active drawing preview (working stroke or shape preview)
+    // 4. Active drawing preview (working stroke, smudge preview, or shape preview)
+    if (state.smudgePreview && state.smudgePreview.canvas) {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(state.smudgePreview.canvas, 0, 0, this.canvas.width, this.canvas.height);
+      ctx.restore();
+    }
     if (state.workingStroke && state.workingStroke.points.length > 0) {
       this.drawStrokeOnCtx(ctx, view, state.workingStroke);
     }
@@ -358,7 +364,7 @@ export class CanvasRenderer {
       this.drawBrushCursor(ctx, state, state.shiftAnchorPos, 'size');
     } else if (state.isAltOpacity && state.altAnchorPos) {
       this.drawBrushCursor(ctx, state, state.altAnchorPos, 'opacity');
-    } else if (state.cursorScreenPos && (state.tool === 'brush' || state.tool === 'eraser')) {
+    } else if (state.cursorScreenPos && (state.tool === 'brush' || state.tool === 'eraser' || state.tool === 'smudge')) {
       this.drawBrushCursor(ctx, state, state.cursorScreenPos, false);
     }
 
@@ -655,8 +661,8 @@ export class CanvasRenderer {
     const pad = Math.ceil(rawDiamPx * 0.8) + 64;
     const minX = -pad, minY = -pad, maxX = this.width + pad, maxY = this.height + pad;
 
-    if (!isEraser && stroke.brushPreset && stroke.brushPreset !== 'round') {
-      this.drawStyledStroke(ctx, screenPts, screenPress, rawDiamPx, col, finalAlpha, stroke);
+    if (stroke.brushPreset && stroke.brushPreset !== 'round') {
+      this.drawStyledStroke(ctx, screenPts, screenPress, rawDiamPx, col, finalAlpha, stroke, isEraser);
     } else if (nPts === 1) {
       const r = Math.max(0.5, baseRadiusPx * screenPress[0]);
       if (screenPts[0] >= -r - 8 && screenPts[0] <= this.width + r + 8 && screenPts[1] >= -r - 8 && screenPts[1] <= this.height + r + 8) {
@@ -885,11 +891,11 @@ export class CanvasRenderer {
     }
   }
 
-  drawStyledStroke(ctx, screenPts, screenPress, rawDiamPx, col, finalAlpha, stroke) {
+  drawStyledStroke(ctx, screenPts, screenPress, rawDiamPx, col, finalAlpha, stroke, isEraser = false) {
     const preset = findBrushById(stroke.brushPreset);
     const kind = preset?.kind || 'round';
-    const rgbCss = `rgb(${col.r},${col.g},${col.b})`;
-    const rgbaCss = `rgba(${col.r},${col.g},${col.b},${finalAlpha})`;
+    const rgbCss = isEraser ? 'rgb(0,0,0)' : `rgb(${col.r},${col.g},${col.b})`;
+    const rgbaCss = isEraser ? `rgba(0,0,0,${finalAlpha})` : `rgba(${col.r},${col.g},${col.b},${finalAlpha})`;
     const nPts = screenPress.length;
 
     const pad = Math.ceil(rawDiamPx * 1.4) + 64;
@@ -930,8 +936,8 @@ export class CanvasRenderer {
       tipCanvas = getBuiltinTipCanvas(kind, rgbCss, 0);
     }
 
-    // For watercolor & translucent flat calligraphy, composite into strokeCtx ONCE so overlapping stamps form a unified wash
-    const useOffscreenWash = kind === 'watercolor' || (kind === 'flat' && finalAlpha < 0.98);
+    // For watercolor & translucent flat calligraphy (non-eraser), composite into strokeCtx ONCE so overlapping stamps form a unified wash
+    const useOffscreenWash = !isEraser && (kind === 'watercolor' || (kind === 'flat' && finalAlpha < 0.98));
     const target = useOffscreenWash ? this.strokeCtx : ctx;
     if (useOffscreenWash) {
       target.save();
@@ -1432,7 +1438,7 @@ export class CanvasRenderer {
 
   drawBrushCursor(ctx, state, pos, labelMode = false) {
     const [sx, sy] = pos;
-    const r = Math.max(2, state.tool === 'eraser' ? state.eraserSize : state.brushSize);
+    const r = Math.max(2, state.tool === 'eraser' || state.tool === 'smudge' ? state.eraserSize : state.brushSize);
     const ringR = labelMode === 'opacity' ? Math.max(10, r) : r;
     ctx.save();
 

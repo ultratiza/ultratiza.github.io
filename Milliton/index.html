@@ -112,10 +112,10 @@
     <!-- PHOTOSHOP-STYLE TOOL FLYOUT POPUP -->
     <div id="tool-flyout" class="tool-flyout hidden"></div>
 
-    <!-- FLOATING PANEL: BRUSHES (AUTO-OPENS WHEN BRUSH TOOL IS ACTIVE) -->
+    <!-- FLOATING PANEL: BRUSHES & ERASER TYPES (AUTO-OPENS FOR BRUSH OR ERASER) -->
     <section id="panel-brushes" class="float-panel hidden" data-panel="panel-brushes" style="left: 68px; top: 40px; width: 224px; height: auto;">
       <div class="fp-header" data-drag-handle>
-        <span class="fp-title" data-i18n="lbl_brushes">Pinceles</span>
+        <span id="panel-brushes-title" class="fp-title" data-i18n="lbl_brushes">Pinceles</span>
         <div class="fp-controls">
           <button id="btn-open-brush-editor" class="fp-btn-text" data-i18n="btn_new_brush" title="Crear o importar pincel (SVG/PNG)">+ Pincel</button>
           <button class="fp-btn" data-collapse title="Contraer">
@@ -128,6 +128,7 @@
       </div>
       <div class="fp-body brush-panel-body">
         <div id="brush-presets-grid" class="brush-presets-grid"></div>
+        <div id="eraser-presets-grid" class="brush-presets-grid hidden"></div>
         <div class="inline-row" style="padding-top:4px;border-top:1px solid var(--border);">
           <label class="chk"><input id="chk-pressure" type="checkbox" checked /> <span data-i18n="lbl_pressure">Presión</span></label>
           <label class="chk"><input id="chk-smooth" type="checkbox" checked /> <span data-i18n="lbl_smooth">Suavizado</span></label>
@@ -538,6 +539,10 @@
         <button type="button" class="mob-tool-tile" data-mob-pick-tool="gradient" data-mob-open-after="panel-gradient">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="6" y1="16" x2="18" y2="8"/><circle cx="6" cy="16" r="2" fill="currentColor"/><circle cx="18" cy="8" r="2"/></svg>
           <span data-i18n="tool_gradient">Degradado</span>
+        </button>
+        <button type="button" class="mob-tool-tile" data-mob-pick-tool="smudge">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2.7 6.3 9.4a7.5 7.5 0 1 0 11.4 0L12 2.7Z"/></svg>
+          <span data-i18n="tool_smudge">Difuminar</span>
         </button>
         <button type="button" class="mob-tool-tile" data-mob-pick-tool="eyedropper">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
@@ -1036,6 +1041,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=20261227ah"></script>
+  <script type="module" src="js/app.js?v=20261227ai"></script>
 </body>
 </html>
