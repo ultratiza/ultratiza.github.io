@@ -5561,8 +5561,13 @@ class MillitonApp {
       return;
     }
 
-    // Just update brush cursor or free polygon hover (fast cached blit, no scene redraw!)
-    if (this.state.tool === 'brush' || this.state.tool === 'eraser' || this.state.freePolyPoints.length > 0) {
+    // Just update brush/eraser/smudge cursor or free polygon hover (fast cached blit, no scene redraw!)
+    if (
+      this.state.tool === 'brush' ||
+      this.state.tool === 'eraser' ||
+      this.state.tool === 'smudge' ||
+      this.state.freePolyPoints.length > 0
+    ) {
       this.requestRender(false);
     }
   }
