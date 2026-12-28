@@ -37,6 +37,12 @@ export class PanelManager {
 
       const dragHandle = panel.querySelector('[data-drag-handle]');
       if (dragHandle) {
+        dragHandle.addEventListener('dblclick', (e) => {
+          if (e.target.closest('button')) return;
+          if (window.matchMedia('(max-width: 900px)').matches) return;
+          panel.classList.toggle('collapsed');
+          this.saveLayout();
+        });
         dragHandle.addEventListener('pointerdown', (e) => {
           if (e.target.closest('button')) return;
           e.preventDefault();

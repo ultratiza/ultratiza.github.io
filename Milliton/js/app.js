@@ -26,9 +26,9 @@ import {
   renderShapeSvg,
 } from './shapes.js?v=20261227ae';
 import { ShapeEditorModal } from './shape-editor.js?v=20261227ag';
-import { PanelManager } from './panels.js?v=20261227c';
+import { PanelManager } from './panels.js?v=20261228d';
 import { t, getShapeLabel } from './i18n.js?v=20261228c';
-import { ToolbarManager } from './toolbar.js?v=20261227ai';
+import { ToolbarManager } from './toolbar.js?v=20261228d';
 import { getAllBrushes, renderBrushPreviewIcon, getBuiltinTipCanvas } from './brushes.js?v=20261227ah';
 import { BrushEditorModal } from './brush-editor.js?v=20261227ah';
 import {
@@ -1331,6 +1331,53 @@ class MillitonApp {
       syncMobDockUI();
     };
     this.openMobilePanel = openMobilePanel;
+
+    // Mobile double-tap on Color dock button -> swap Primary/Secondary colors (X)
+    (() => {
+      let lastColorTap = 0;
+      const colBtn = document.querySelector('.mob-dock-btn[data-mob-panel="panel-brush"]');
+      colBtn?.addEventListener('pointerdown', () => {
+        const now = Date.now();
+        if (now - lastColorTap < 320) {
+          lastColorTap = 0;
+          this.swapPrimarySecondaryColors?.();
+          this.setStatus('Colors swapped');
+        } else {
+          lastColorTap = now;
+        }
+      });
+    })();
+
+    // QoL double-click shortcuts on status bar, sliders & quick controls
+    document.getElementById('status-zoom')?.addEventListener('dblclick', () => this.resetView());
+    document.getElementById('status-coords')?.addEventListener('dblclick', () => {
+      this.state.view.panCenter = [0, 0];
+      this.updateViewStatus();
+      this.requestRender();
+    });
+    document.getElementById('doc-name')?.addEventListener('dblclick', () => this.saveMltDialog(true));
+    document.getElementById('qs-color-btn')?.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
+      this.swapPrimarySecondaryColors?.();
+    });
+    document.getElementById('val-opacity')?.addEventListener('dblclick', () => {
+      this.state.opacity = 1.0;
+      this.syncQuickSliders();
+    });
+    document.getElementById('val-strength')?.addEventListener('dblclick', () => {
+      this.state.toolStrength = 0.7;
+      this.syncQuickSliders();
+    });
+    document.getElementById('val-smoothing')?.addEventListener('dblclick', () => {
+      this.state.strokeSmoothing = 35;
+      this.state.useSmoothing = true;
+      this.syncQuickSliders();
+    });
+    document.getElementById('shape-angle')?.addEventListener('dblclick', () => {
+      this.state.shapeAngleDeg = 0;
+      const inp = document.getElementById('shape-angle');
+      if (inp) inp.value = '0';
+    });
 
     mobDockBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -3250,6 +3297,23 @@ class MillitonApp {
         e.preventDefault();
         this.brushEditor?.open(b);
       });
+      btn.addEventListener('dblclick', (e) => {
+        e.preventDefault();
+        this.brushEditor?.open(b);
+      });
+      // Mobile long-press (~450ms) opens Brush Editor cleanly
+      let lpTimer = null;
+      btn.addEventListener('pointerdown', (e) => {
+        if (e.pointerType !== 'touch') return;
+        lpTimer = setTimeout(() => {
+          lpTimer = null;
+          this.brushEditor?.open(b);
+        }, 460);
+      });
+      const cancelLp = () => { if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; } };
+      btn.addEventListener('pointerup', cancelLp);
+      btn.addEventListener('pointermove', cancelLp);
+      btn.addEventListener('pointercancel', cancelLp);
       btn.addEventListener('click', () => {
         this.state.brushPreset = b.id;
         grid.querySelectorAll('.brush-preset-btn').forEach((el) => {
@@ -3345,6 +3409,8 @@ class MillitonApp {
     };
     this._gradStopToRgba = stopToRgba;
 
+    let lastPinTap = { idx: -1, time: 0 };
+
     const renderGradUI = () => {
       if (!bar || !track) return;
       const sorted = [...cfg.stops].sort((a, b) => a.pos - b.pos);
@@ -3357,12 +3423,27 @@ class MillitonApp {
         pin.className = `grad-stop-pin${idx === cfg.activeStopIdx ? ' active' : ''}`;
         pin.style.left = `${(st.pos * 100).toFixed(1)}%`;
         pin.style.backgroundColor = st.color;
+        pin.title = 'Drag to move · Double-click to edit color';
         pin.addEventListener('pointerdown', (e) => {
           e.stopPropagation();
           e.preventDefault();
+          const now = Date.now();
+          const isDblTap = lastPinTap.idx === idx && now - lastPinTap.time < 340;
+          lastPinTap = { idx, time: now };
+
           cfg.activeStopIdx = idx;
           renderGradUI();
+
+          if (isDblTap) {
+            lastPinTap = { idx: -1, time: 0 };
+            colInp?.click();
+            return;
+          }
+
+          let moved = false;
+          const startX = e.clientX;
           const onMove = (ev) => {
+            if (Math.abs(ev.clientX - startX) > 3) moved = true;
             const r = track.getBoundingClientRect();
             st.pos = Math.max(0, Math.min(1, (ev.clientX - r.left) / Math.max(1, r.width)));
             renderGradUI();
@@ -3370,6 +3451,7 @@ class MillitonApp {
           const onUp = () => {
             window.removeEventListener('pointermove', onMove);
             window.removeEventListener('pointerup', onUp);
+            if (moved) lastPinTap = { idx: -1, time: 0 };
           };
           window.addEventListener('pointermove', onMove);
           window.addEventListener('pointerup', onUp);
@@ -3701,13 +3783,32 @@ class MillitonApp {
     });
 
     grid.querySelectorAll('.shape-item[data-shape-id]').forEach((btn) => {
-      btn.addEventListener('contextmenu', (e) => {
+      const openEditableShape = () => {
         const sh = findShapeById(btn.dataset.shapeId);
         if (sh && Array.isArray(sh.paths) && sh.paths.length > 0 && !sh.isFreePolygon && !sh.isBezier) {
-          e.preventDefault();
           this.shapeEditor.open(sh);
+          return true;
         }
+        return false;
+      };
+      btn.addEventListener('contextmenu', (e) => {
+        if (openEditableShape()) e.preventDefault();
       });
+      btn.addEventListener('dblclick', (e) => {
+        if (openEditableShape()) e.preventDefault();
+      });
+      let lpTimer = null;
+      btn.addEventListener('pointerdown', (e) => {
+        if (e.pointerType !== 'touch') return;
+        lpTimer = setTimeout(() => {
+          lpTimer = null;
+          openEditableShape();
+        }, 460);
+      });
+      const cancelLp = () => { if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; } };
+      btn.addEventListener('pointerup', cancelLp);
+      btn.addEventListener('pointermove', cancelLp);
+      btn.addEventListener('pointercancel', cancelLp);
       btn.addEventListener('click', () => {
         this.state.shapeId = btn.dataset.shapeId;
         this.setTool('shape');
@@ -4597,9 +4698,34 @@ class MillitonApp {
     this.canvasEl.addEventListener('pointermove', (e) => this.onPointerMove(e));
     window.addEventListener('pointerup', (e) => this.onPointerUp(e));
     window.addEventListener('pointercancel', (e) => this.onPointerUp(e));
-    this.canvasEl.addEventListener('dblclick', () => {
+    this.canvasEl.addEventListener('dblclick', (e) => {
       if (this.state.tool === 'shape' && findShapeById(this.state.shapeId).isFreePolygon) {
         this.finishFreePolygon();
+        return;
+      }
+      // QoL: Double-click any text object while using Pointer tool -> open Text panel focused for immediate editing!
+      if (this.state.tool === 'pointer') {
+        const [sx, sy] = this.getScreenPos(e);
+        const [cx, cy] = screenToCanvas(this.state.view, sx, sy);
+        const hitText = this.findTextLayerAt(cx, cy);
+        if (hitText && this._loadTextLayerIntoPanel) {
+          this.state.selection = {
+            strokeIds: new Set(),
+            imageLayerIds: new Set([hitText.id]),
+            bounds: getImageLayerBounds(hitText),
+          };
+          this._loadTextLayerIntoPanel(hitText);
+          this.updateSelectionBar();
+          this.requestRender(false);
+          const tp = document.getElementById('panel-text');
+          if (this.isMobileViewport && this.isMobileViewport()) {
+            this.openMobilePanel?.('panel-text');
+          } else {
+            tp?.classList.remove('hidden', 'collapsed');
+            if (tp) this.panelManager.bringToFront(tp);
+          }
+          setTimeout(() => document.getElementById('text-input')?.focus(), 40);
+        }
       }
     });
     this.canvasEl.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -4684,9 +4810,15 @@ class MillitonApp {
     const [cx, cy] = screenToCanvas(this.state.view, sx, sy);
     try { this.canvasEl.setPointerCapture(e.pointerId); } catch {}
 
-    // Two-finger pinch-to-zoom & pan on touchscreens
+    // Two-finger pinch-to-zoom & pan + Procreate-style 2-finger tap Undo / 3-finger tap Redo on touchscreens!
     if (e.pointerType === 'touch') {
       this.activeTouches.set(e.pointerId, [sx, sy]);
+      if (this.activeTouches.size === 1) {
+        this._touchGesture = { maxFingers: 1, startTime: Date.now(), startPts: new Map([[e.pointerId, [sx, sy]]]), moved: false };
+      } else if (this._touchGesture) {
+        this._touchGesture.maxFingers = Math.max(this._touchGesture.maxFingers, this.activeTouches.size);
+        this._touchGesture.startPts.set(e.pointerId, [sx, sy]);
+      }
       if (this.activeTouches.size === 2) {
         // Cancel any in-progress single-finger draw/marquee
         this.state.workingStroke = null;
@@ -5085,6 +5217,12 @@ class MillitonApp {
     const [sx, sy] = this.getScreenPos(e);
     if (e.pointerType === 'touch' && this.activeTouches.has(e.pointerId)) {
       this.activeTouches.set(e.pointerId, [sx, sy]);
+      if (this._touchGesture && !this._touchGesture.moved) {
+        const sp = this._touchGesture.startPts.get(e.pointerId);
+        if (sp && Math.hypot(sx - sp[0], sy - sp[1]) > 14) {
+          this._touchGesture.moved = true;
+        }
+      }
       if (this.pointerMode === 'pinch' && this.activeTouches.size === 2 && this.pinchCtx) {
         const pts = Array.from(this.activeTouches.values());
         const dist = Math.max(10, Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]));
@@ -5360,6 +5498,25 @@ class MillitonApp {
   onPointerUp(e) {
     if (e && e.pointerType === 'touch') {
       this.activeTouches.delete(e.pointerId);
+      if (this.activeTouches.size === 0 && this._touchGesture) {
+        const tg = this._touchGesture;
+        this._touchGesture = null;
+        const dur = Date.now() - tg.startTime;
+        if (!tg.moved && dur < 270) {
+          if (tg.maxFingers === 2) {
+            this.pointerMode = null;
+            this.pinchCtx = null;
+            this.undo();
+            return;
+          }
+          if (tg.maxFingers >= 3) {
+            this.pointerMode = null;
+            this.pinchCtx = null;
+            this.redo();
+            return;
+          }
+        }
+      }
       if (this.pointerMode === 'pinch') {
         if (this.activeTouches.size < 2) {
           this.pointerMode = null;

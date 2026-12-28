@@ -148,6 +148,7 @@ export class ToolbarManager {
     this.config = this.loadConfig();
     this.activeInSlot = {}; // keyed by slotIndex or slot signature
     this.expandedFolderIdx = null;
+    this._lastToolClick = { id: null, time: 0 };
 
     this.bindModal();
     window.addEventListener('pointerdown', (e) => {
@@ -320,6 +321,34 @@ export class ToolbarManager {
           const r = btn.getBoundingClientRect();
           if (e.clientX > r.right - 10 && e.clientY > r.bottom - 10) {
             this.showFlyout(btn, slot);
+            return;
+          }
+        }
+        const now = Date.now();
+        const isDbl = this._lastToolClick.id === shownId && now - this._lastToolClick.time < 340;
+        this._lastToolClick = { id: shownId, time: now };
+        if (isDbl) {
+          this._lastToolClick = { id: null, time: 0 };
+          if (shownId === 'pan') {
+            this.app.resetView();
+            return;
+          }
+          const panelMap = {
+            brush: 'panel-brushes',
+            eraser: 'panel-brushes',
+            smudge: 'panel-brushes',
+            shape: 'panel-shapes',
+            battlegrid: 'panel-battlegrid',
+            gradient: 'panel-gradient',
+            text: 'panel-text',
+          };
+          const pid = panelMap[shownId];
+          if (pid) {
+            const p = document.getElementById(pid);
+            if (p) {
+              p.classList.toggle('hidden');
+              if (!p.classList.contains('hidden')) this.app.panelManager?.bringToFront(p);
+            }
             return;
           }
         }
