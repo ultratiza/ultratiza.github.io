@@ -447,7 +447,8 @@ export class CanvasRenderer {
   }
 
   drawImageLayer(ctx, view, layer, effectiveAlpha = null) {
-    if (!layer._img || !layer._img.complete) return;
+    const isCanvas = layer._img instanceof HTMLCanvasElement;
+    if (!layer._img || (!isCanvas && !layer._img.complete)) return;
     const imgW = layer._img.naturalWidth || layer._img.width;
     const imgH = layer._img.naturalHeight || layer._img.height;
     if (!imgW || !imgH || !layer.width || !layer.height) return;

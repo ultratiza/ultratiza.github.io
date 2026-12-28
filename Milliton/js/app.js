@@ -13,7 +13,7 @@ import {
   screenToCanvas,
   getStrokeBounds,
   getImageLayerBounds,
-} from './renderer.js?v=20261227ai';
+} from './renderer.js?v=20261228a';
 import {
   getAllShapes,
   findShapeById,
@@ -29,7 +29,7 @@ import { ShapeEditorModal } from './shape-editor.js?v=20261227ag';
 import { PanelManager } from './panels.js?v=20261227c';
 import { t, getShapeLabel } from './i18n.js?v=20261227ai';
 import { ToolbarManager } from './toolbar.js?v=20261227ai';
-import { getAllBrushes, renderBrushPreviewIcon } from './brushes.js?v=20261227ah';
+import { getAllBrushes, renderBrushPreviewIcon, getBuiltinTipCanvas } from './brushes.js?v=20261227ah';
 import { BrushEditorModal } from './brush-editor.js?v=20261227ah';
 import {
   generateBattleGridPaths,
@@ -4819,23 +4819,33 @@ class MillitonApp {
       this.state.tool === 'ruler' ||
       this.state.tool === 'symmetry'
     ) {
-      const layer = this.ensureActiveVectorLayer();
       const isEraser = this.state.tool === 'eraser';
+      const activeBefore = this.getActiveLayer();
+      const eraserOnlyImage = isEraser && activeBefore && activeBefore.type === 'image' && !this.isLayerEffectivelyLocked(activeBefore);
+      const layer = eraserOnlyImage ? activeBefore : this.ensureActiveVectorLayer();
       const pressure = this.state.usePressure && e.pointerType === 'pen' ? Math.max(0.1, e.pressure || 0.5) : 1.0;
       this.pointerMode = 'draw';
       const startPt = this.state.ruler.active ? this.projectOntoRuler(cx, cy, true) : [cx, cy];
       this.smoothPos = [...startPt];
+      const brush = this.makeBrush(isEraser);
+      this._liveImageErases = isEraser ? new Map() : null;
+      this._eraserHistoryPushed = false;
+      this._eraserTargetLayerId = activeBefore ? (activeBefore.attachedLayerId ?? activeBefore.id) : layer.id;
       this.state.workingStroke = {
         id: this.nextStrokeId++,
-        brush: this.makeBrush(isEraser),
+        brush,
         brushPreset: isEraser ? this.state.eraserPreset : this.state.brushPreset,
         flags: isEraser ? StrokeFlag.ERASER : 0,
         points: [startPt],
         pressures: [pressure],
         layerId: layer.id,
+        _imageOnly: eraserOnlyImage,
       };
+      if (isEraser) {
+        this.eraseImageLayersSegment(startPt, startPt, brush.radius * pressure, this.state.eraserPreset);
+      }
       this.updateSymmetryPreview();
-      this.requestRender(false);
+      this.requestRender(isEraser && this._liveImageErases && this._liveImageErases.size > 0);
       return;
     }
 
@@ -5165,8 +5175,22 @@ class MillitonApp {
       const minStep = this.state.view.scale * 1.5;
       if (Math.hypot(px - last[0], py - last[1]) >= minStep) {
         const pressure = this.state.usePressure && e.pointerType === 'pen' ? Math.max(0.1, e.pressure || 0.5) : 1.0;
-        pts.push([px, py]);
+        const nextPt = [px, py];
+        pts.push(nextPt);
         this.state.workingStroke.pressures.push(pressure);
+        const isEraser = (this.state.workingStroke.flags & StrokeFlag.ERASER) !== 0;
+        if (isEraser) {
+          const hitImg = this.eraseImageLayersSegment(
+            last,
+            nextPt,
+            (this.state.workingStroke.brush?.radius || 1024) * pressure,
+            this.state.workingStroke.brushPreset || 'round'
+          );
+          if (hitImg) {
+            this.requestRender(true);
+            return;
+          }
+        }
         this.updateSymmetryPreview();
       }
       this.requestRender(false);
@@ -5323,22 +5347,31 @@ class MillitonApp {
     }
 
     if (mode === 'draw' && this.state.workingStroke) {
-      const layer = this.ensureActiveVectorLayer();
-      this.pushHistory();
       const s = this.state.workingStroke;
-      s._bounds = getStrokeBounds(s);
-      layer.strokes.push(s);
-      // Commit any mirrored symmetry strokes alongside the main stroke
-      if (this.state.symmetry.active && this.state.previewStrokes.length > 0) {
-        for (const ms of this.state.previewStrokes) {
-          const clone = { ...ms, id: this.nextStrokeId++, layerId: layer.id };
-          clone._bounds = getStrokeBounds(clone);
-          layer.strokes.push(clone);
-        }
-        this.state.previewStrokes = [];
+      const isEraser = (s.flags & StrokeFlag.ERASER) !== 0;
+      const hadLiveImgErase = isEraser && this._liveImageErases && this._liveImageErases.size > 0;
+      if (hadLiveImgErase) {
+        this.commitLiveImageErases();
       }
-      if ((s.flags & StrokeFlag.ERASER) === 0) this.pushRecentColor(this.state.color);
+      if (!s._imageOnly) {
+        const layer = this.ensureActiveVectorLayer();
+        if (!this._eraserHistoryPushed) this.pushHistory();
+        s._bounds = getStrokeBounds(s);
+        layer.strokes.push(s);
+        // Commit any mirrored symmetry strokes alongside the main stroke
+        if (this.state.symmetry.active && this.state.previewStrokes.length > 0) {
+          for (const ms of this.state.previewStrokes) {
+            const clone = { ...ms, id: this.nextStrokeId++, layerId: layer.id };
+            clone._bounds = getStrokeBounds(clone);
+            layer.strokes.push(clone);
+          }
+          this.state.previewStrokes = [];
+        }
+      }
+      if (!isEraser) this.pushRecentColor(this.state.color);
       this.state.workingStroke = null;
+      this._liveImageErases = null;
+      this._eraserHistoryPushed = false;
       this.scheduleAutoSave();
       this.requestRender(true);
       return;
@@ -5756,49 +5789,205 @@ class MillitonApp {
     }
   }
 
-  eraseVectorStrokesAt(cx, cy) {
-    const layer = this.getActiveLayer();
-    if (!layer || layer.type !== 'vector' || this.isLayerEffectivelyLocked(layer)) return;
-    if (!layer.strokes || layer.strokes.length === 0) return;
-    const hitR = Math.max(4, this.state.eraserSize) * this.state.view.scale;
-    const hitRSq = hitR * hitR;
-    let removed = false;
-    const kept = [];
-    for (const s of layer.strokes) {
-      if ((s.flags & StrokeFlag.ERASER) !== 0) {
-        kept.push(s);
-        continue;
+  getErasableImageLayers() {
+    const targetId = this._eraserTargetLayerId ?? this.state.activeLayerId;
+    const out = [];
+    for (const l of this.state.layers) {
+      if (l.type !== 'image' || !l._img || !l.visible || this.isLayerEffectivelyLocked(l)) continue;
+      if (l.id === targetId || l.attachedLayerId === targetId || this.state.selectedLayerIds.has(l.id)) {
+        out.push(l);
       }
-      if (!s._bounds) s._bounds = getStrokeBounds(s);
-      const b = s._bounds;
-      if (cx < b.minX - hitR || cx > b.maxX + hitR || cy < b.minY - hitR || cy > b.maxY + hitR) {
-        kept.push(s);
-        continue;
+    }
+    return out;
+  }
+
+  eraseImageLayersSegment(p0, p1, radiusCanvas, preset = 'round') {
+    if (!this._liveImageErases) return false;
+    const targets = this.getErasableImageLayers();
+    if (targets.length === 0) return false;
+
+    const segMinX = Math.min(p0[0], p1[0]) - radiusCanvas;
+    const segMaxX = Math.max(p0[0], p1[0]) + radiusCanvas;
+    const segMinY = Math.min(p0[1], p1[1]) - radiusCanvas;
+    const segMaxY = Math.max(p0[1], p1[1]) + radiusCanvas;
+    let touchedAny = false;
+
+    for (const layer of targets) {
+      const lb = getImageLayerBounds(layer);
+      if (lb.maxX < segMinX || lb.minX > segMaxX || lb.maxY < segMinY || lb.minY > segMaxY) continue;
+
+      let entry = this._liveImageErases.get(layer.id);
+      if (!entry) {
+        const imgW = layer._img.naturalWidth || layer._img.width;
+        const imgH = layer._img.naturalHeight || layer._img.height;
+        if (!imgW || !imgH || !layer.width || !layer.height) continue;
+        if (!this._eraserHistoryPushed) {
+          this.pushHistory();
+          this._eraserHistoryPushed = true;
+        }
+        const work = document.createElement('canvas');
+        work.width = imgW;
+        work.height = imgH;
+        const wctx = work.getContext('2d', { alpha: true });
+        wctx.drawImage(layer._img, 0, 0, imgW, imgH);
+        layer._img = work;
+        entry = { layer, work, wctx, imgW, imgH };
+        this._liveImageErases.set(layer.id, entry);
       }
-      let touched = false;
-      const pts = s.points || [];
-      const pad = hitR + (s.brush?.radius || 0);
-      const padSq = pad * pad;
-      for (let i = 0; i < pts.length; i++) {
-        const dx = pts[i][0] - cx;
-        const dy = pts[i][1] - cy;
-        if (dx * dx + dy * dy <= padSq) {
-          touched = true;
-          break;
+
+      // Transform canvas point into image layer's local pixel coordinates
+      const cx = layer.x + layer.width / 2;
+      const cy = layer.y + layer.height / 2;
+      const cos = Math.cos(-(layer.rotation || 0));
+      const sin = Math.sin(-(layer.rotation || 0));
+      const fx = layer.flipX ? -1 : 1;
+      const fy = layer.flipY ? -1 : 1;
+      const toLocalPx = ([x, y]) => {
+        const dx = x - cx;
+        const dy = y - cy;
+        const lx = (dx * cos - dy * sin) * fx;
+        const ly = (dy * cos + dx * sin) * fy;
+        return [
+          (lx / layer.width + 0.5) * entry.imgW,
+          (ly / layer.height + 0.5) * entry.imgH,
+        ];
+      };
+
+      const a = toLocalPx(p0);
+      const b = toLocalPx(p1);
+      const scaleAvg = (entry.imgW / layer.width + entry.imgH / layer.height) * 0.5;
+      const rPx = Math.max(1.5, radiusCanvas * scaleAvg);
+      const wctx = entry.wctx;
+
+      wctx.save();
+      wctx.globalCompositeOperation = 'destination-out';
+      if (preset === 'soft' || preset === 'flat' || preset === 'charcoal') {
+        const tip = getBuiltinTipCanvas(preset, 'rgb(0,0,0)', 0);
+        const diam = rPx * 2.3;
+        const dist = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        const step = Math.max(1.5, diam * (preset === 'flat' ? 0.08 : 0.16));
+        const steps = Math.max(1, Math.min(80, Math.ceil(dist / step)));
+        wctx.globalAlpha = preset === 'soft' ? 0.45 : 0.85;
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps;
+          const x = a[0] + (b[0] - a[0]) * t;
+          const y = a[1] + (b[1] - a[1]) * t;
+          wctx.drawImage(tip, x - diam / 2, y - diam / 2, diam, diam);
+        }
+      } else {
+        wctx.strokeStyle = 'rgba(0,0,0,1)';
+        wctx.fillStyle = 'rgba(0,0,0,1)';
+        wctx.lineCap = 'round';
+        wctx.lineJoin = 'round';
+        wctx.lineWidth = rPx * 2;
+        if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.5) {
+          wctx.beginPath();
+          wctx.arc(a[0], a[1], rPx, 0, Math.PI * 2);
+          wctx.fill();
+        } else {
+          wctx.beginPath();
+          wctx.moveTo(a[0], a[1]);
+          wctx.lineTo(b[0], b[1]);
+          wctx.stroke();
         }
       }
-      if (touched) {
+      wctx.restore();
+      touchedAny = true;
+    }
+    return touchedAny;
+  }
+
+  commitLiveImageErases() {
+    if (!this._liveImageErases) return;
+    for (const { layer, work } of this._liveImageErases.values()) {
+      const dataUrl = work.toDataURL('image/png');
+      layer.dataUrl = dataUrl;
+      layer.textMeta = null; // Custom-erased text is now rasterized so erased pixels persist!
+      const img = new Image();
+      img.onload = () => {
+        layer._img = img;
+        this.requestRender(true);
+      };
+      img.src = dataUrl;
+    }
+  }
+
+  eraseVectorStrokesAt(cx, cy) {
+    const active = this.getActiveLayer();
+    if (!active || this.isLayerEffectivelyLocked(active)) return;
+    const hitR = Math.max(4, this.state.eraserSize) * this.state.view.scale;
+    let removed = false;
+
+    // Also allow Vector Stroke Eraser to delete touched text / image layers belonging to the active layer!
+    const targetId = active.attachedLayerId ?? active.id;
+    const nextLayers = [];
+    for (const l of this.state.layers) {
+      if (
+        l.type === 'image' &&
+        l.visible &&
+        !this.isLayerEffectivelyLocked(l) &&
+        (l.id === targetId || l.attachedLayerId === targetId)
+      ) {
+        const lb = getImageLayerBounds(l);
+        if (cx >= lb.minX - hitR && cx <= lb.maxX + hitR && cy >= lb.minY - hitR && cy <= lb.maxY + hitR) {
+          if (!this._strokeErasePushed) {
+            this.pushHistory();
+            this._strokeErasePushed = true;
+          }
+          removed = true;
+          continue;
+        }
+      }
+      nextLayers.push(l);
+    }
+    if (removed) {
+      this.state.layers = nextLayers;
+      this.renderLayersList();
+    }
+
+    const layer = active.type === 'vector' ? active : null;
+    if (layer && layer.strokes && layer.strokes.length > 0) {
+      let strokeRemoved = false;
+      const kept = [];
+      for (const s of layer.strokes) {
+        if ((s.flags & StrokeFlag.ERASER) !== 0) {
+          kept.push(s);
+          continue;
+        }
+        if (!s._bounds) s._bounds = getStrokeBounds(s);
+        const b = s._bounds;
+        if (cx < b.minX - hitR || cx > b.maxX + hitR || cy < b.minY - hitR || cy > b.maxY + hitR) {
+          kept.push(s);
+          continue;
+        }
+        let touched = false;
+        const pts = s.points || [];
+        const pad = hitR + (s.brush?.radius || 0);
+        const padSq = pad * pad;
+        for (let i = 0; i < pts.length; i++) {
+          const dx = pts[i][0] - cx;
+          const dy = pts[i][1] - cy;
+          if (dx * dx + dy * dy <= padSq) {
+            touched = true;
+            break;
+          }
+        }
+        if (touched) {
+          strokeRemoved = true;
+        } else {
+          kept.push(s);
+        }
+      }
+      if (strokeRemoved) {
+        if (!this._strokeErasePushed) {
+          this.pushHistory();
+          this._strokeErasePushed = true;
+        }
+        layer.strokes = kept;
         removed = true;
-      } else {
-        kept.push(s);
       }
     }
     if (removed) {
-      if (!this._strokeErasePushed) {
-        this.pushHistory();
-        this._strokeErasePushed = true;
-      }
-      layer.strokes = kept;
       this.requestRender(true);
     }
   }
