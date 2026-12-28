@@ -13,7 +13,7 @@ import {
   screenToCanvas,
   getStrokeBounds,
   getImageLayerBounds,
-} from './renderer.js?v=20261228a';
+} from './renderer.js?v=20261228c';
 import {
   getAllShapes,
   findShapeById,
@@ -27,7 +27,7 @@ import {
 } from './shapes.js?v=20261227ae';
 import { ShapeEditorModal } from './shape-editor.js?v=20261227ag';
 import { PanelManager } from './panels.js?v=20261227c';
-import { t, getShapeLabel } from './i18n.js?v=20261227ai';
+import { t, getShapeLabel } from './i18n.js?v=20261228c';
 import { ToolbarManager } from './toolbar.js?v=20261227ai';
 import { getAllBrushes, renderBrushPreviewIcon, getBuiltinTipCanvas } from './brushes.js?v=20261227ah';
 import { BrushEditorModal } from './brush-editor.js?v=20261227ah';
@@ -389,6 +389,8 @@ class MillitonApp {
       eraserPreset: 'round', // 'round' | 'soft' | 'flat' | 'charcoal' | 'stroke'
       smudgePreview: null,
       opacity: 1.0,
+      toolStrength: 0.7, // Photoshop-style Strength (Intensidad) for Smudge & textured/soft brushes/erasers
+      strokeSmoothing: 35, // Photoshop-style Smoothing (0-100%) for Brush stabilizer
       gradientPreview: null,
       gradientConfig: {
         type: 'linear',
@@ -2452,7 +2454,8 @@ class MillitonApp {
     });
     document.getElementById('qs-opacity').addEventListener('input', (e) => {
       const v = parseInt(e.target.value, 10);
-      this.state.opacity = v / 100;
+      if (this.state.tool === 'smudge') this.state.toolStrength = v / 100;
+      else this.state.opacity = v / 100;
       this.syncQuickSliders();
     });
     document.getElementById('qs-hide').addEventListener('click', () => {
@@ -2734,6 +2737,23 @@ class MillitonApp {
       this.syncQuickSliders();
     });
 
+    const sliderStrength = document.getElementById('slider-strength');
+    if (sliderStrength) {
+      sliderStrength.addEventListener('input', () => {
+        this.state.toolStrength = Math.max(0.05, Math.min(1, parseInt(sliderStrength.value, 10) / 100));
+        this.syncQuickSliders();
+      });
+    }
+    const sliderSmoothing = document.getElementById('slider-smoothing');
+    if (sliderSmoothing) {
+      sliderSmoothing.addEventListener('input', () => {
+        const v = Math.max(0, Math.min(100, parseInt(sliderSmoothing.value, 10) || 0));
+        this.state.strokeSmoothing = v;
+        this.state.useSmoothing = v > 0;
+        const valEl = document.getElementById('val-smoothing');
+        if (valEl) valEl.textContent = `${v}%`;
+      });
+    }
     document.getElementById('chk-pressure').addEventListener('change', (e) => {
       this.state.usePressure = e.target.checked;
     });
@@ -2767,19 +2787,32 @@ class MillitonApp {
   syncQuickSliders() {
     const isDrawingTool = ['brush', 'eraser', 'smudge', 'shape', 'battlegrid', 'ruler', 'symmetry', 'text', 'bucket'].includes(this.state.tool);
     const sz = this.state.tool === 'eraser' || this.state.tool === 'smudge' ? this.state.eraserSize : this.state.brushSize;
+    const isSmudge = this.state.tool === 'smudge';
     const op = Math.round(this.state.opacity * 100);
+    const strPct = Math.round((this.state.toolStrength ?? 0.7) * 100);
+    const lang = this.settings.lang || 'en';
 
     document.getElementById('slider-size').value = sz;
     document.getElementById('val-size').textContent = `${sz} px`;
     document.getElementById('slider-opacity').value = op;
     document.getElementById('val-opacity').textContent = `${op}%`;
+    const slStr = document.getElementById('slider-strength');
+    const valStr = document.getElementById('val-strength');
+    if (slStr) slStr.value = strPct;
+    if (valStr) valStr.textContent = `${strPct}%`;
+    const slSm = document.getElementById('slider-smoothing');
+    const valSm = document.getElementById('val-smoothing');
+    if (slSm) slSm.value = this.state.strokeSmoothing ?? 35;
+    if (valSm) valSm.textContent = `${this.state.strokeSmoothing ?? 35}%`;
 
     const qsBar = document.getElementById('quick-sliders');
     const qsRestore = document.getElementById('btn-show-sliders');
     document.getElementById('qs-size').value = sz;
     document.getElementById('qs-size-val').textContent = `${sz}`;
-    document.getElementById('qs-opacity').value = op;
-    document.getElementById('qs-opacity-val').textContent = `${op}%`;
+    document.getElementById('qs-opacity').value = isSmudge ? strPct : op;
+    document.getElementById('qs-opacity-val').textContent = `${isSmudge ? strPct : op}%`;
+    const qsOpLbl = document.getElementById('qs-opacity-lbl');
+    if (qsOpLbl) qsOpLbl.textContent = t(lang, isSmudge ? 'lbl_strength' : 'lbl_opacity');
     document.getElementById('qs-color-btn').style.background = this.state.color;
     const mobColorDot = document.getElementById('mob-dock-color-dot');
     if (mobColorDot) mobColorDot.style.background = this.state.color;
@@ -2857,8 +2890,8 @@ class MillitonApp {
       const bgPanel = document.getElementById('panel-battlegrid');
       const txtPanel = document.getElementById('panel-text');
       const gradPanel = document.getElementById('panel-gradient');
-      if (tool === 'brush' || tool === 'eraser' || tool === 'ruler' || tool === 'symmetry') {
-        this.syncBrushesPanelMode(tool === 'eraser');
+      if (tool === 'brush' || tool === 'eraser' || tool === 'smudge' || tool === 'ruler' || tool === 'symmetry') {
+        this.syncBrushesPanelMode(tool === 'eraser' ? 'eraser' : tool === 'smudge' ? 'smudge' : 'brush');
         brushesPanel?.classList.remove('hidden', 'collapsed');
         if (brushesPanel) this.panelManager.bringToFront(brushesPanel);
         shapesPanel?.classList.add('hidden');
@@ -3224,6 +3257,8 @@ class MillitonApp {
         });
         if (this.state.tool !== 'brush' && this.state.tool !== 'ruler' && this.state.tool !== 'symmetry') {
           this.setTool('brush');
+        } else {
+          this.syncBrushesPanelMode('brush');
         }
       });
       grid.appendChild(btn);
@@ -3237,16 +3272,29 @@ class MillitonApp {
     grid.appendChild(newBtn);
   }
 
-  syncBrushesPanelMode(isEraserMode) {
+  syncBrushesPanelMode(mode) {
+    const m = mode === true ? 'eraser' : mode === false ? 'brush' : (mode || 'brush');
     const lang = this.settings.lang || 'en';
     const titleEl = document.getElementById('panel-brushes-title');
     const newBtn = document.getElementById('btn-open-brush-editor');
     const brushGrid = document.getElementById('brush-presets-grid');
     const eraserGrid = document.getElementById('eraser-presets-grid');
-    if (titleEl) titleEl.textContent = t(lang, isEraserMode ? 'lbl_erasers' : 'lbl_brushes');
-    newBtn?.classList.toggle('hidden', !!isEraserMode);
-    brushGrid?.classList.toggle('hidden', !!isEraserMode);
-    eraserGrid?.classList.toggle('hidden', !isEraserMode);
+    const strengthRow = document.getElementById('strength-row');
+    const smoothingRow = document.getElementById('smoothing-row');
+
+    if (titleEl) {
+      titleEl.textContent = t(lang, m === 'eraser' ? 'lbl_erasers' : m === 'smudge' ? 'tool_smudge' : 'lbl_brushes');
+    }
+    newBtn?.classList.toggle('hidden', m !== 'brush');
+    brushGrid?.classList.toggle('hidden', m !== 'brush');
+    eraserGrid?.classList.toggle('hidden', m !== 'eraser');
+
+    const showStrength =
+      m === 'smudge' ||
+      (m === 'brush' && ['soft', 'pencil', 'charcoal', 'spray', 'watercolor'].includes(this.state.brushPreset)) ||
+      (m === 'eraser' && ['soft', 'charcoal'].includes(this.state.eraserPreset));
+    strengthRow?.classList.toggle('hidden', !showStrength);
+    smoothingRow?.classList.toggle('hidden', m === 'smudge');
   }
 
   renderEraserPresetsGrid() {
@@ -3275,6 +3323,7 @@ class MillitonApp {
           el.classList.toggle('active', el.dataset.eraserId === d.id);
         });
         if (this.state.tool !== 'eraser') this.setTool('eraser');
+        else this.syncBrushesPanelMode('eraser');
       });
       grid.appendChild(btn);
     }
@@ -4854,6 +4903,7 @@ class MillitonApp {
         id: this.nextStrokeId++,
         brush,
         brushPreset: isEraser ? this.state.eraserPreset : this.state.brushPreset,
+        strength: this.state.toolStrength ?? 0.7,
         flags: isEraser ? StrokeFlag.ERASER : 0,
         points: [startPt],
         pressures: [pressure],
@@ -5068,11 +5118,12 @@ class MillitonApp {
       return;
     }
 
-    // Alt + mouse move: adjust opacity smoothly at anchored cursor
+    // Alt + mouse move: adjust opacity (or Intensidad for smudge) smoothly at anchored cursor
     if (this.isAltOpacitySizing) {
       const dx = sx - this.altOpacityOriginX;
-      const nextOp = Math.max(0.05, Math.min(1.0, Math.round((this.altOpacityStart + dx * 0.0045) * 100) / 100));
-      this.state.opacity = nextOp;
+      const nextVal = Math.max(0.05, Math.min(1.0, Math.round((this.altOpacityStart + dx * 0.0045) * 100) / 100));
+      if (this.state.tool === 'smudge') this.state.toolStrength = nextVal;
+      else this.state.opacity = nextVal;
       this.syncQuickSliders();
       this.requestRender(false);
       return;
@@ -5183,8 +5234,9 @@ class MillitonApp {
       let px = cx, py = cy;
       if (this.state.ruler.active) {
         [px, py] = this.projectOntoRuler(cx, cy, false);
-      } else if (this.state.useSmoothing && this.smoothPos) {
-        const k = 0.45;
+      } else if (this.state.strokeSmoothing > 0 && this.smoothPos) {
+        // Photoshop-style adjustable stroke smoothing (0% = raw, 100% = ultra-silky stabilizer)
+        const k = Math.max(0.06, 1 - (this.state.strokeSmoothing / 100) * 0.92);
         px = this.smoothPos[0] + (cx - this.smoothPos[0]) * k;
         py = this.smoothPos[1] + (cy - this.smoothPos[1]) * k;
         this.smoothPos = [px, py];
@@ -6020,81 +6072,109 @@ class MillitonApp {
       this.renderer.renderSceneToCache(this.state);
     }
 
-    // Prepare blurred source snapshot + live transparent overlay canvas
-    const blurCanvas = document.createElement('canvas');
-    blurCanvas.width = w;
-    blurCanvas.height = h;
-    const bctx = blurCanvas.getContext('2d');
-    const radius = Math.max(6, this.state.eraserSize);
-    const blurPx = Math.max(3, Math.min(20, Math.round(radius * 0.35)));
-    bctx.filter = `blur(${blurPx}px)`;
+    // Live working buffer initialized with clean 1x scene snapshot (updates every dab for true Photoshop Smudge!)
+    const bufCanvas = document.createElement('canvas');
+    bufCanvas.width = w;
+    bufCanvas.height = h;
+    const bctx = bufCanvas.getContext('2d');
     bctx.drawImage(this.renderer.sceneCanvas, 0, 0, w, h);
-    bctx.filter = 'none';
 
+    // Transparent delta overlay that accumulates ONLY the smudged stroke
     const workCanvas = document.createElement('canvas');
     workCanvas.width = w;
     workCanvas.height = h;
     const wctx = workCanvas.getContext('2d', { alpha: true });
 
-    // Reusable radial soft mask stamp canvas
-    const dabSize = Math.max(16, Math.ceil(radius * 2.4));
+    const radius = Math.max(6, this.state.eraserSize);
+    const strength = Math.max(0.05, Math.min(1, this.state.toolStrength ?? 0.7));
+    const dabSize = Math.max(16, Math.ceil(radius * 2.2));
     const dabCanvas = document.createElement('canvas');
     dabCanvas.width = dabSize;
     dabCanvas.height = dabSize;
+
+    // Pre-build reusable soft Gaussian radial mask once per stroke
+    const maskCanvas = document.createElement('canvas');
+    maskCanvas.width = dabSize;
+    maskCanvas.height = dabSize;
+    const mctx = maskCanvas.getContext('2d', { alpha: true });
+    const half = dabSize / 2;
+    const grad = mctx.createRadialGradient(half, half, 0, half, half, half);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.45, 'rgba(255,255,255,0.72)');
+    grad.addColorStop(0.8, 'rgba(255,255,255,0.22)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    mctx.fillStyle = grad;
+    mctx.fillRect(0, 0, dabSize, dabSize);
 
     this.pointerMode = 'smudge';
     this._smudgeCtx = {
       w,
       h,
       radius,
-      strength: Math.max(0.15, Math.min(1, this.state.opacity)),
-      blurCanvas,
+      strength,
+      bufCanvas,
+      bctx,
       workCanvas,
       wctx,
       dabCanvas,
+      maskCanvas,
       dabSize,
       lastPt: [sx, sy],
       bounds: { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity },
       stamped: false,
     };
     this.state.smudgePreview = { canvas: workCanvas };
-    this._stampSmudgeDab(sx, sy, 0, 0);
+    this._stampSmudgeDab(sx, sy, sx, sy);
     this.requestRender(false);
   }
 
-  _stampSmudgeDab(sx, sy, dirX, dirY) {
+  _stampSmudgeDab(fromX, fromY, toX, toY) {
     const sc = this._smudgeCtx;
     if (!sc) return;
-    const { dabCanvas, dabSize, blurCanvas, wctx, radius, strength } = sc;
+    const { w, h, dabCanvas, maskCanvas, dabSize, bufCanvas, bctx, wctx, strength } = sc;
     const dctx = dabCanvas.getContext('2d', { alpha: true });
     const half = dabSize / 2;
 
+    // Safely clamp source sample rect inside [0..w, 0..h] so screen edges never artifact
+    const sx0 = Math.max(0, Math.min(w - 1, fromX - half));
+    const sy0 = Math.max(0, Math.min(h - 1, fromY - half));
+    const sx1 = Math.max(sx0 + 1, Math.min(w, fromX + half));
+    const sy1 = Math.max(sy0 + 1, Math.min(h, fromY + half));
+    const sw = sx1 - sx0;
+    const sh = sy1 - sy0;
+    const dxOff = sx0 - (fromX - half);
+    const dyOff = sy0 - (fromY - half);
+
     dctx.clearRect(0, 0, dabSize, dabSize);
-    // Sample from blurred scene slightly offset backward along drag direction for a true smudge/blur blend!
-    const pull = Math.min(radius * 0.38, Math.hypot(dirX, dirY) * 0.45);
-    const len = Math.hypot(dirX, dirY) || 1;
-    const sampleX = sx - (dirX / len) * pull;
-    const sampleY = sy - (dirY / len) * pull;
-
     dctx.globalCompositeOperation = 'source-over';
-    dctx.drawImage(blurCanvas, sampleX - half, sampleY - half, dabSize, dabSize, 0, 0, dabSize, dabSize);
+    dctx.globalAlpha = 1;
+    const blurPx = Math.max(1, Math.min(6, Math.round(sc.radius * 0.09 * (0.5 + strength))));
+    dctx.filter = `blur(${blurPx}px)`;
+    dctx.drawImage(bufCanvas, sx0, sy0, sw, sh, dxOff, dyOff, sw, sh);
+    dctx.filter = 'none';
 
-    // Mask with smooth Gaussian radial falloff so every dab blends invisibly
+    // Apply soft Gaussian mask
     dctx.globalCompositeOperation = 'destination-in';
-    const grad = dctx.createRadialGradient(half, half, 0, half, half, half);
-    grad.addColorStop(0, `rgba(255,255,255,${Math.min(1, strength * 0.85)})`);
-    grad.addColorStop(0.55, `rgba(255,255,255,${Math.min(1, strength * 0.45)})`);
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    dctx.fillStyle = grad;
-    dctx.fillRect(0, 0, dabSize, dabSize);
+    dctx.drawImage(maskCanvas, 0, 0);
     dctx.globalCompositeOperation = 'source-over';
 
-    wctx.drawImage(dabCanvas, sx - half, sy - half);
+    // Stamp onto BOTH live buffer (carries pigment forward!) and transparent overlay
+    const alpha = Math.max(0.08, Math.min(0.92, strength * 0.78));
+    bctx.save();
+    bctx.globalAlpha = alpha;
+    bctx.drawImage(dabCanvas, toX - half, toY - half);
+    bctx.restore();
+
+    wctx.save();
+    wctx.globalAlpha = alpha;
+    wctx.drawImage(dabCanvas, toX - half, toY - half);
+    wctx.restore();
+
     sc.stamped = true;
-    sc.bounds.minX = Math.min(sc.bounds.minX, sx - half);
-    sc.bounds.minY = Math.min(sc.bounds.minY, sy - half);
-    sc.bounds.maxX = Math.max(sc.bounds.maxX, sx + half);
-    sc.bounds.maxY = Math.max(sc.bounds.maxY, sy + half);
+    sc.bounds.minX = Math.min(sc.bounds.minX, toX - half);
+    sc.bounds.minY = Math.min(sc.bounds.minY, toY - half);
+    sc.bounds.maxX = Math.max(sc.bounds.maxX, toX + half);
+    sc.bounds.maxY = Math.max(sc.bounds.maxY, toY + half);
   }
 
   stepSmudgeStroke(sx, sy) {
@@ -6104,12 +6184,17 @@ class MillitonApp {
     const dx = sx - lx;
     const dy = sy - ly;
     const dist = Math.hypot(dx, dy);
-    const step = Math.max(2, sc.radius * 0.25);
+    const step = Math.max(1.8, sc.radius * 0.18);
     if (dist < step) return;
     const steps = Math.min(60, Math.ceil(dist / step));
+    let px = lx, py = ly;
     for (let i = 1; i <= steps; i++) {
       const t = i / steps;
-      this._stampSmudgeDab(lx + dx * t, ly + dy * t, dx, dy);
+      const nx = lx + dx * t;
+      const ny = ly + dy * t;
+      this._stampSmudgeDab(px, py, nx, ny);
+      px = nx;
+      py = ny;
     }
     sc.lastPt = [sx, sy];
     this.requestRender(false);
@@ -7228,13 +7313,13 @@ class MillitonApp {
       }
       const ctrl = e.ctrlKey || e.metaKey;
 
-      // Hold Alt + move mouse -> adjust opacity live, anchored in place (same feel as Shift for size)
+      // Hold Alt + move mouse -> adjust opacity (or Intensidad for smudge) live, anchored in place
       if (
         e.key === 'Alt' &&
         !e.repeat &&
         !this.pointerMode &&
         !this.isAltOpacitySizing &&
-        ['brush', 'eraser', 'shape', 'battlegrid', 'ruler', 'symmetry', 'text', 'bucket'].includes(this.state.tool)
+        ['brush', 'eraser', 'smudge', 'shape', 'battlegrid', 'ruler', 'symmetry', 'text', 'bucket'].includes(this.state.tool)
       ) {
         e.preventDefault();
         const anchor = this.state.cursorScreenPos
@@ -7244,19 +7329,20 @@ class MillitonApp {
         this.state.isAltOpacity = true;
         this.state.altAnchorPos = anchor;
         this.altOpacityOriginX = anchor[0];
-        this.altOpacityStart = this.state.opacity;
+        this.altOpacityStart = this.state.tool === 'smudge' ? (this.state.toolStrength ?? 0.7) : this.state.opacity;
         this.canvasEl.style.cursor = 'none';
         this.requestRender(false);
         return;
       }
 
-      // Milton: Hold Shift + move mouse to resize brush/eraser/shape/battlegrid/ruler/symmetry stroke width, anchored in place
+      // Milton: Hold Shift + move mouse to resize brush/eraser/smudge/shape/battlegrid/ruler/symmetry width, anchored in place
       if (
         e.key === 'Shift' &&
         !e.repeat &&
         !this.pointerMode &&
         (this.state.tool === 'brush' ||
           this.state.tool === 'eraser' ||
+          this.state.tool === 'smudge' ||
           this.state.tool === 'shape' ||
           this.state.tool === 'battlegrid' ||
           this.state.tool === 'ruler' ||
@@ -7269,7 +7355,7 @@ class MillitonApp {
         this.state.isShiftSizing = true;
         this.state.shiftAnchorPos = anchor;
         this.shiftSizeOriginX = anchor[0];
-        this.shiftSizeStart = this.state.tool === 'eraser' ? this.state.eraserSize : this.state.brushSize;
+        this.shiftSizeStart = (this.state.tool === 'eraser' || this.state.tool === 'smudge') ? this.state.eraserSize : this.state.brushSize;
         this.canvasEl.style.cursor = 'none';
         this.requestRender(false);
         return;

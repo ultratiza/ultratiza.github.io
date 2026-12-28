@@ -947,12 +947,13 @@ export class CanvasRenderer {
     }
 
     // Per-stamp flow / scale tuned per medium so each built-in brush feels authentic and responsive
+    const strengthMult = stroke.strength !== undefined ? Math.max(0.15, Math.min(1.5, stroke.strength)) : 1.0;
     const stampFlow =
-      kind === 'soft' ? Math.min(1, finalAlpha * 0.34)
-      : kind === 'watercolor' ? 0.42
-      : kind === 'pencil' ? finalAlpha * 0.64
-      : kind === 'charcoal' ? finalAlpha * 0.74
-      : kind === 'spray' ? finalAlpha * 0.82
+      kind === 'soft' ? Math.min(1, finalAlpha * 0.34 * strengthMult)
+      : kind === 'watercolor' ? Math.min(1, 0.42 * strengthMult)
+      : kind === 'pencil' ? Math.min(1, finalAlpha * 0.64 * strengthMult)
+      : kind === 'charcoal' ? Math.min(1, finalAlpha * 0.74 * strengthMult)
+      : kind === 'spray' ? Math.min(1, finalAlpha * 0.82 * strengthMult)
       : kind === 'flat' ? (useOffscreenWash ? 1.0 : finalAlpha)
       : finalAlpha;
 
@@ -1463,8 +1464,9 @@ export class CanvasRenderer {
     ctx.stroke();
 
     if (labelMode) {
+      const pctVal = state.tool === 'smudge' ? (state.toolStrength ?? 0.7) : (state.opacity ?? 1);
       const label = labelMode === 'opacity'
-        ? `${Math.round((state.opacity ?? 1) * 100)}%`
+        ? `${Math.round(pctVal * 100)}%`
         : `${Math.round(r)} px`;
       ctx.font = '11px Segoe UI, sans-serif';
       const tw = ctx.measureText(label).width;
