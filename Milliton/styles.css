@@ -333,6 +333,27 @@ html, body {
   padding: 0 5px;
 }
 
+.mb-find-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--bg-header);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.mb-find-btn:hover {
+  border-color: var(--accent);
+  color: #ffffff;
+  background: var(--bg-active);
+}
+
 .mb-icon-btn,
 .mb-rot-val {
   background: transparent;

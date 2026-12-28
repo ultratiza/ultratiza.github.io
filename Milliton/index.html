@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Milliton</title>
-  <link rel="stylesheet" href="styles.css?v=20261227ah" />
+  <link rel="stylesheet" href="styles.css?v=20261228e" />
 </head>
 <body>
   <div id="app">
@@ -77,6 +77,10 @@
       </div>
 
       <div class="menubar-right">
+        <button id="btn-find-drawing" type="button" class="mb-find-btn" data-i18n-title="tip_find_drawing" title="Jump camera to a random drawing/stroke">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/></svg>
+          <span data-i18n="btn_find">Find</span>
+        </button>
         <span id="status-coords" class="mb-stat">0, 0</span>
         <span id="status-zoom" class="mb-stat">100%</span>
         <div class="rot-ctrl" title="Rotar lienzo (Alt+Arrastrar o Alt+Rueda)">
@@ -1049,6 +1053,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=20261228d"></script>
+  <script type="module" src="js/app.js?v=20261228e"></script>
 </body>
 </html>

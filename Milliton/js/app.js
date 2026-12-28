@@ -27,7 +27,7 @@ import {
 } from './shapes.js?v=20261227ae';
 import { ShapeEditorModal } from './shape-editor.js?v=20261227ag';
 import { PanelManager } from './panels.js?v=20261228d';
-import { t, getShapeLabel } from './i18n.js?v=20261228c';
+import { t, getShapeLabel } from './i18n.js?v=20261228e';
 import { ToolbarManager } from './toolbar.js?v=20261228d';
 import { getAllBrushes, renderBrushPreviewIcon, getBuiltinTipCanvas } from './brushes.js?v=20261227ah';
 import { BrushEditorModal } from './brush-editor.js?v=20261227ah';
@@ -1347,6 +1347,9 @@ class MillitonApp {
         }
       });
     })();
+
+    // Top bar Find button: jump camera to a random visible stroke/image and fit it on screen
+    document.getElementById('btn-find-drawing')?.addEventListener('click', () => this.findRandomDrawing());
 
     // QoL double-click shortcuts on status bar, sliders & quick controls
     document.getElementById('status-zoom')?.addEventListener('dblclick', () => this.resetView());
@@ -4632,6 +4635,75 @@ class MillitonApp {
       if (lbl) lbl.textContent = t(lang, 'grid_off');
     }
     this.requestRender(true);
+  }
+
+  findRandomDrawing() {
+    const byId = new Map(this.state.layers.map((l) => [l.id, l]));
+    const isLayerVisible = (layer) => {
+      if (layer.visible === false) return false;
+      let cur = layer.attachedLayerId != null ? byId.get(layer.attachedLayerId) : (layer.parentId != null ? byId.get(layer.parentId) : null);
+      let guard = 0;
+      while (cur && guard++ < 16) {
+        if (cur.visible === false) return false;
+        cur = cur.attachedLayerId != null ? byId.get(cur.attachedLayerId) : (cur.parentId != null ? byId.get(cur.parentId) : null);
+      }
+      return true;
+    };
+
+    const candidates = [];
+    for (const layer of this.state.layers) {
+      if (layer.type === 'group' || !isLayerVisible(layer)) continue;
+      if (layer.type === 'image') {
+        if (layer.width > 0 && layer.height > 0) {
+          candidates.push({
+            key: `img_${layer.id}`,
+            layerName: layer.name || 'Image',
+            bounds: getImageLayerBounds(layer),
+            minRadius: Math.max(layer.width, layer.height) * 0.2,
+          });
+        }
+      } else if (layer.type === 'vector') {
+        for (const s of layer.strokes || []) {
+          if ((s.flags & StrokeFlag.ERASER) !== 0 || !s.points || s.points.length === 0) continue;
+          if (!s._bounds) s._bounds = getStrokeBounds(s);
+          candidates.push({
+            key: `str_${s.id}`,
+            layerName: layer.name || 'Layer',
+            bounds: s._bounds,
+            minRadius: s.brush?.radius || MILTON_DEFAULT_SCALE * 4,
+          });
+        }
+      }
+    }
+
+    if (candidates.length === 0) {
+      this.resetView();
+      this.setStatus('Canvas is empty — centered at (0, 0).');
+      return;
+    }
+
+    let pick = candidates[Math.floor(Math.random() * candidates.length)];
+    if (candidates.length > 1 && pick.key === this._lastFoundKey) {
+      pick = candidates[(candidates.indexOf(pick) + 1 + Math.floor(Math.random() * (candidates.length - 1))) % candidates.length];
+    }
+    this._lastFoundKey = pick.key;
+
+    const b = pick.bounds;
+    const cx = (b.minX + b.maxX) * 0.5;
+    const cy = (b.minY + b.maxY) * 0.5;
+    const bw = Math.max(pick.minRadius * 2, b.maxX - b.minX);
+    const bh = Math.max(pick.minRadius * 2, b.maxY - b.minY);
+    const vw = Math.max(200, this.renderer.width * 0.55);
+    const vh = Math.max(200, this.renderer.height * 0.55);
+    const desiredScale = Math.max(bw / vw, bh / vh);
+
+    const minBound = this.state.zoomUnlocked ? 0.05 : 4;
+    const maxBound = this.state.zoomUnlocked ? 1e10 : (1 << 23);
+    this.state.view.panCenter = [cx, cy];
+    this.state.view.scale = Math.max(minBound, Math.min(maxBound, desiredScale));
+    this.updateViewStatus();
+    this.requestRender(true);
+    this.setStatus(`Found: "${pick.layerName}" (${candidates.length} items)`);
   }
 
   resetView() {
