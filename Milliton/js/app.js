@@ -27,7 +27,7 @@ import {
 } from './shapes.js?v=20261227ae';
 import { ShapeEditorModal } from './shape-editor.js?v=20261227ae';
 import { PanelManager } from './panels.js?v=20261227c';
-import { t, getShapeLabel } from './i18n.js?v=20261227ae';
+import { t, getShapeLabel } from './i18n.js?v=20261227af';
 import { ToolbarManager } from './toolbar.js?v=20261227s';
 import { getAllBrushes, renderBrushPreviewIcon } from './brushes.js?v=20261227aa';
 import { BrushEditorModal } from './brush-editor.js?v=20261227ae';
@@ -1273,48 +1273,110 @@ class MillitonApp {
     document.getElementById('mob-undo').addEventListener('click', () => this.undo());
     document.getElementById('mob-redo').addEventListener('click', () => this.redo());
 
-    // Mobile adaptive dock tabs (bottom in portrait, side in landscape)
+    // Brush & Color panel 2-tab switcher (Color | Brush)
+    const setBrushPanelTab = (tabName) => {
+      const isBrush = tabName === 'brush';
+      document.getElementById('bp-tab-color')?.classList.toggle('hidden', isBrush);
+      document.getElementById('bp-tab-brush')?.classList.toggle('hidden', !isBrush);
+      document.querySelectorAll('#brush-panel-tabs [data-bp-tab]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.bpTab === (isBrush ? 'brush' : 'color'));
+      });
+    };
+    this.setBrushPanelTab = setBrushPanelTab;
+    document.querySelectorAll('#brush-panel-tabs [data-bp-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => setBrushPanelTab(btn.dataset.bpTab));
+    });
+
+    // Mobile adaptive dock tabs (bottom in portrait, side in landscape) — essentials in 1 tap!
     const mobDockBtns = Array.from(document.querySelectorAll('.mob-dock-btn'));
     const isMobileViewport = () =>
       window.matchMedia('(max-width: 900px), (pointer: coarse) and (max-width: 1024px)').matches;
     this.isMobileViewport = isMobileViewport;
 
+    const syncMobDockUI = () => {
+      const hasOpen = !!document.querySelector('.float-panel.mob-open');
+      document.body.classList.toggle('mob-drawer-open', hasOpen);
+      const colorDot = document.getElementById('mob-dock-color-dot');
+      if (colorDot) colorDot.style.background = this.state.color || '#1e293b';
+      mobDockBtns.forEach((b) => {
+        if (b.dataset.mobTool) {
+          b.classList.toggle('active', !hasOpen && this.state.tool === b.dataset.mobTool);
+        } else if (b.dataset.mobPanel) {
+          const p = document.getElementById(b.dataset.mobPanel);
+          b.classList.toggle('active', !!(p && p.classList.contains('mob-open')));
+        }
+      });
+      document.querySelectorAll('#mob-tools-grid [data-mob-pick-tool]').forEach((tbtn) => {
+        tbtn.classList.toggle('active', tbtn.dataset.mobPickTool === this.state.tool);
+      });
+    };
+    this.syncMobDockUI = syncMobDockUI;
+
     const closeAllMobPanels = () => {
       document.querySelectorAll('.float-panel.mob-open').forEach((p) => p.classList.remove('mob-open'));
-      mobDockBtns.forEach((b) => b.classList.remove('active'));
+      syncMobDockUI();
     };
     this.closeAllMobPanels = closeAllMobPanels;
 
     const openMobilePanel = (panelId) => {
       const panel = document.getElementById(panelId);
       if (!panel) return;
-      closeAllMobPanels();
+      document.querySelectorAll('.float-panel.mob-open').forEach((p) => p.classList.remove('mob-open'));
       panel.classList.remove('hidden', 'collapsed');
       panel.classList.add('mob-open');
-      mobDockBtns.forEach((b) => b.classList.toggle('active', b.dataset.mobPanel === panelId));
+      syncMobDockUI();
     };
     this.openMobilePanel = openMobilePanel;
 
     mobDockBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
-        const panel = document.getElementById(btn.dataset.mobPanel);
+        if (btn.dataset.mobTool) {
+          const toolId = btn.dataset.mobTool;
+          const alreadyActive = this.state.tool === toolId;
+          const brushPanel = document.getElementById('panel-brush');
+          if (toolId === 'brush' && alreadyActive && brushPanel) {
+            // Tapping Brush again opens/closes the Brush presets tab for quick brush switching!
+            const wasOpen = brushPanel.classList.contains('mob-open');
+            closeAllMobPanels();
+            if (!wasOpen) {
+              setBrushPanelTab('brush');
+              openMobilePanel('panel-brush');
+            }
+            return;
+          }
+          closeAllMobPanels();
+          this.setTool(toolId);
+          syncMobDockUI();
+          return;
+        }
+        const panelId = btn.dataset.mobPanel;
+        const panel = document.getElementById(panelId);
         if (!panel) return;
         const wasOpen = panel.classList.contains('mob-open');
         closeAllMobPanels();
         if (!wasOpen) {
-          panel.classList.remove('hidden', 'collapsed');
-          panel.classList.add('mob-open');
-          btn.classList.add('active');
+          if (btn.dataset.mobBpTab) setBrushPanelTab(btn.dataset.mobBpTab);
+          openMobilePanel(panelId);
         }
       });
     });
+
+    document.querySelectorAll('#mob-tools-grid [data-mob-pick-tool]').forEach((tbtn) => {
+      tbtn.addEventListener('click', () => {
+        const toolId = tbtn.dataset.mobPickTool;
+        const openAfter = tbtn.dataset.mobOpenAfter;
+        closeAllMobPanels();
+        this.setTool(toolId);
+        if (openAfter) openMobilePanel(openAfter);
+        syncMobDockUI();
+      });
+    });
+
     document.querySelectorAll('.float-panel [data-close]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const panel = btn.closest('.float-panel');
         if (panel) panel.classList.remove('mob-open');
-        mobDockBtns.forEach((b) => {
-          if (panel && b.dataset.mobPanel === panel.id) b.classList.remove('active');
-        });
+        syncMobDockUI();
       });
     });
     document.getElementById('btn-cut').addEventListener('click', () => this.cutSelection());
@@ -2716,6 +2778,8 @@ class MillitonApp {
     document.getElementById('qs-opacity').value = op;
     document.getElementById('qs-opacity-val').textContent = `${op}%`;
     document.getElementById('qs-color-btn').style.background = this.state.color;
+    const mobColorDot = document.getElementById('mob-dock-color-dot');
+    if (mobColorDot) mobColorDot.style.background = this.state.color;
 
     const symBtn = document.getElementById('qs-sym-mode');
     if (symBtn) {
@@ -2827,6 +2891,7 @@ class MillitonApp {
     else this.canvasEl.style.cursor = 'crosshair';
 
     this.syncQuickSliders();
+    this.syncMobDockUI?.();
     this.requestRender(false);
   }
 
@@ -6831,6 +6896,7 @@ class MillitonApp {
       this.state.brushSize = Math.max(1, Math.min(150, this.state.brushSize + delta));
     }
     this.syncQuickSliders();
+    this.syncMobDockUI?.();
     this.requestRender(false);
   }
 

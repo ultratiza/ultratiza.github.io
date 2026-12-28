@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Milliton</title>
-  <link rel="stylesheet" href="styles.css?v=20261227ae" />
+  <link rel="stylesheet" href="styles.css?v=20261227af" />
 </head>
 <body>
   <div id="app">
@@ -112,7 +112,7 @@
     <div id="tool-flyout" class="tool-flyout hidden"></div>
 
     <!-- FLOATING PANEL: BRUSH & COLOR (CLOSED BY DEFAULT ON FIRST OPEN) -->
-    <section id="panel-brush" class="float-panel hidden" data-panel="panel-brush" style="right: 12px; top: 40px; width: 244px; height: auto;">
+    <section id="panel-brush" class="float-panel hidden" data-panel="panel-brush" style="right: 12px; top: 40px; width: 256px; height: auto;">
       <div class="fp-header" data-drag-handle>
         <span class="fp-title" data-i18n="panel_brush">Pincel y Color</span>
         <div class="fp-controls">
@@ -124,64 +124,78 @@
           </button>
         </div>
       </div>
-      <div class="fp-body">
-        <div class="color-row">
-          <div class="dual-color-wrap">
-            <div id="color-slot-primary" class="color-slot active" data-i18n-title="tip_primary_color" title="Color primario (click para editar)">
-              <input id="color-input" type="color" value="#1e293b" class="slot-color-input" />
-              <span class="slot-badge">1</span>
-            </div>
-            <div id="color-slot-secondary" class="color-slot" data-i18n-title="tip_secondary_color" title="Color secundario (click para activar / X intercambiar)">
-              <input id="color-secondary-input" type="color" value="#ffffff" class="slot-color-input" />
-              <span class="slot-badge">2</span>
-            </div>
-            <button id="btn-swap-colors" type="button" class="btn-swap-colors" data-i18n-title="tip_swap_colors" title="Intercambiar colores (X)">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 16V4m0 0L3 8m4-4 4 4"/><path d="M17 8v12m0 0 4-4m-4 4-4-4"/></svg>
-            </button>
-          </div>
-          <div class="recent-wrap">
-            <span class="mini-label" data-i18n="lbl_recent_colors">Recientes</span>
-            <div id="recent-swatches" class="swatches recent-swatches"></div>
-          </div>
+      <div class="fp-body brush-panel-body">
+        <div class="tabs" id="brush-panel-tabs">
+          <button type="button" class="tab-btn active" data-bp-tab="color" data-i18n="lbl_color_short">Color</button>
+          <button type="button" class="tab-btn" data-bp-tab="brush" data-i18n="tool_brush">Pincel</button>
         </div>
-        <!-- FAST ONE-TOUCH INLINE HSV COLOR PICKER (GREAT ON MOBILE & DESKTOP) -->
-        <div class="hsv-picker-wrap">
-          <div id="hsv-sv-box" class="hsv-sv-box">
-            <div id="hsv-sv-thumb" class="hsv-sv-thumb"></div>
-          </div>
-          <div id="hsv-hue-bar" class="hsv-hue-bar">
-            <div id="hsv-hue-thumb" class="hsv-hue-thumb"></div>
-          </div>
-        </div>
-        <div class="palette-wrap">
-          <div class="palette-header">
-            <span class="mini-label" data-i18n="lbl_palette">Paleta</span>
-            <div class="palette-actions">
-              <button id="btn-palette-add" class="fp-btn-text" data-i18n-title="tip_palette_add" title="Agregar color actual">+</button>
-              <button id="btn-palette-del" class="fp-btn-text" data-i18n-title="tip_palette_del" title="Quitar color (o click derecho en un color)">-</button>
+
+        <!-- TAB 1: COLOR -->
+        <div id="bp-tab-color" class="bp-tab-pane">
+          <div class="color-row">
+            <div class="dual-color-stack">
+              <div id="color-slot-secondary" class="color-slot-sec" data-i18n-title="tip_secondary_color" title="Color secundario (click para activar / X intercambiar)">
+                <input id="color-secondary-input" type="color" value="#ffffff" class="slot-color-input" />
+              </div>
+              <div id="color-slot-primary" class="color-slot-pri active" data-i18n-title="tip_primary_color" title="Color primario (click para activar)">
+                <input id="color-input" type="color" value="#1e293b" class="slot-color-input" />
+              </div>
+              <button id="btn-swap-colors" type="button" class="btn-swap-corner" data-i18n-title="tip_swap_colors" title="Intercambiar colores (X)">
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3h4v4"/><path d="M14 10l7-7"/><path d="M7 21H3v-4"/><path d="M10 14l-7 7"/></svg>
+              </button>
+            </div>
+            <div class="recent-wrap">
+              <span class="mini-label" data-i18n="lbl_recent_colors">Recientes</span>
+              <div id="recent-swatches" class="swatches recent-swatches"></div>
             </div>
           </div>
-          <div id="palette-swatches" class="swatches palette-swatches"></div>
-        </div>
-        <div class="brush-presets-wrap">
-          <div class="palette-header">
-            <span class="mini-label" data-i18n="lbl_brushes">Pinceles</span>
-            <button id="btn-open-brush-editor" class="fp-btn-text" data-i18n="btn_new_brush" title="Crear o importar pincel (SVG/PNG)">+ Pincel</button>
+          <!-- FAST ONE-TOUCH INLINE HSV COLOR PICKER -->
+          <div class="hsv-picker-wrap">
+            <div id="hsv-sv-box" class="hsv-sv-box">
+              <div id="hsv-sv-thumb" class="hsv-sv-thumb"></div>
+            </div>
+            <div id="hsv-hue-bar" class="hsv-hue-bar">
+              <div id="hsv-hue-thumb" class="hsv-hue-thumb"></div>
+            </div>
           </div>
-          <div id="brush-presets-grid" class="brush-presets-grid"></div>
+          <div class="palette-wrap">
+            <div class="palette-header">
+              <span class="mini-label" data-i18n="lbl_palette">Paleta</span>
+              <div class="palette-actions">
+                <button id="btn-palette-add" class="fp-btn-text" data-i18n-title="tip_palette_add" title="Agregar color actual">+</button>
+                <button id="btn-palette-del" class="fp-btn-text" data-i18n-title="tip_palette_del" title="Quitar color (o click derecho en un color)">-</button>
+              </div>
+            </div>
+            <div id="palette-swatches" class="swatches palette-swatches"></div>
+          </div>
         </div>
-        <div class="slider-row">
-          <div class="slider-label"><span data-i18n="lbl_size">Tamaño</span><span id="val-size">8 px</span></div>
-          <input id="slider-size" type="range" min="1" max="150" value="8" />
+
+        <!-- TAB 2: BRUSHES & STROKE OPTIONS -->
+        <div id="bp-tab-brush" class="bp-tab-pane hidden">
+          <div class="brush-presets-wrap">
+            <div class="palette-header">
+              <span class="mini-label" data-i18n="lbl_brushes">Pinceles</span>
+              <button id="btn-open-brush-editor" class="fp-btn-text" data-i18n="btn_new_brush" title="Crear o importar pincel (SVG/PNG)">+ Pincel</button>
+            </div>
+            <div id="brush-presets-grid" class="brush-presets-grid"></div>
+          </div>
+          <div class="inline-row">
+            <label class="chk"><input id="chk-pressure" type="checkbox" checked /> <span data-i18n="lbl_pressure">Presión</span></label>
+            <label class="chk"><input id="chk-smooth" type="checkbox" checked /> <span data-i18n="lbl_smooth">Suavizado</span></label>
+            <label class="bg-mini"><span data-i18n="lbl_bg">Fondo</span> <input id="bg-color-input" type="color" value="#ffffff" /></label>
+          </div>
         </div>
-        <div class="slider-row">
-          <div class="slider-label"><span data-i18n="lbl_opacity">Opacidad</span><span id="val-opacity">100%</span></div>
-          <input id="slider-opacity" type="range" min="5" max="100" value="100" />
-        </div>
-        <div class="inline-row">
-          <label class="chk"><input id="chk-pressure" type="checkbox" checked /> <span data-i18n="lbl_pressure">Presión</span></label>
-          <label class="chk"><input id="chk-smooth" type="checkbox" checked /> <span data-i18n="lbl_smooth">Suavizado</span></label>
-          <label class="bg-mini"><span data-i18n="lbl_bg">Fondo</span> <input id="bg-color-input" type="color" value="#ffffff" /></label>
+
+        <!-- ALWAYS-VISIBLE SIZE & OPACITY FOOTER -->
+        <div class="bp-sliders-footer">
+          <div class="slider-row">
+            <div class="slider-label"><span data-i18n="lbl_size">Tamaño</span><span id="val-size">8 px</span></div>
+            <input id="slider-size" type="range" min="1" max="150" value="8" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-label"><span data-i18n="lbl_opacity">Opacidad</span><span id="val-opacity">100%</span></div>
+            <input id="slider-opacity" type="range" min="5" max="100" value="100" />
+          </div>
         </div>
       </div>
       <div class="fp-resize" data-resize-handle></div>
@@ -483,13 +497,94 @@
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/></svg>
     </button>
 
-    <!-- MOBILE ADAPTIVE DOCK BAR (BOTTOM IN PORTRAIT, SIDE IN LANDSCAPE) -->
+    <!-- MOBILE DEDICATED TOUCH TOOLS DRAWER (NO TINY FLYOUTS NEEDED ON PHONE) -->
+    <section id="panel-mob-tools" class="float-panel hidden" data-panel="panel-mob-tools">
+      <div class="fp-header">
+        <span class="fp-title" data-i18n="panel_tools">Herramientas</span>
+        <div class="fp-controls">
+          <button class="fp-btn" data-close title="Ocultar">
+            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.3"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="fp-body mob-tools-grid" id="mob-tools-grid">
+        <button type="button" class="mob-tool-tile" data-mob-pick-tool="select-rect">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3 2.5"><rect x="4" y="4" width="16" height="16" rx="1"/></svg>
+          <span data-i18n="mob_tool_rect_sel">Sel. Rect</span>
+        </button>
+        <button type="button" class="mob-tool-tile" data-mob-pick-tool="select-lasso">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 22a5 5 0 0 1-2-4"/><path d="M3.3 14A6.8 6.8 0 0 1 2 10c0-4.4 4.5-8 10-8s10 3.6 10 8-4.5 8-10 8a12 12 0 0 1-5-1"/></svg>
+          <span data-i18n="mob_tool_lasso">Lazo</span>
+        </button>
+        <button type="button" class="mob-tool-tile" data-mob-pick-tool="select-crop">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg>
+          <span data-i18n="mob_tool_crop">Recorte</span>
+        </button>
+        <button type="button" class="mob-tool-tile" data-mob-pick-tool="shape" data-mob-open-after="panel-shapes">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="12 3 20 7.5 20 16.5 12 21 4 16.5 4 7.5"/></svg>
+          <span data-i18n="panel_shapes">Formas</span>
+        </button>
+        <button type="button" class="mob-tool-tile" data-mob-pick-tool="text" data-mob-open-after="panel-text">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg>
+          <span data-i18n="tool_text">Texto</span>
+        </button>
+        <button type="button" class="mob-tool-tile" data-mob-pick-tool="bucket">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2c.8.8 2 .8 2.8 0L19 11Z"/><path d="m5 2 5 5"/><path d="M2 13h15"/><path d="M22 20a2 2 0 1 1-4 0c0-1.6 1.7-2.4 2-4 .3 1.6 2 2.4 2 4Z"/></svg>
+          <span data-i18n="tool_bucket">Rellenar</span>
+        </button>
+        <button type="button" class="mob-tool-tile" data-mob-pick-tool="gradient" data-mob-open-after="panel-gradient">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="6" y1="16" x2="18" y2="8"/><circle cx="6" cy="16" r="2" fill="currentColor"/><circle cx="18" cy="8" r="2"/></svg>
+          <span data-i18n="tool_gradient">Degradado</span>
+        </button>
+        <button type="button" class="mob-tool-tile" data-mob-pick-tool="eyedropper">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
+          <span data-i18n="tool_eyedropper">Gotero</span>
+        </button>
+        <button type="button" class="mob-tool-tile" data-mob-pick-tool="ruler">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21.3 8.7 8.7 21.3c-1 1-2.5 1-3.4 0l-2.6-2.6c-1-1-1-2.5 0-3.4L15.3 2.7c1-1 2.5-1 3.4 0l2.6 2.6c1 1 1 2.5 0 3.4Z"/></svg>
+          <span data-i18n="tool_ruler">Regla</span>
+        </button>
+        <button type="button" class="mob-tool-tile" data-mob-pick-tool="symmetry">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="3" x2="12" y2="21" stroke-dasharray="3 2"/><path d="M8 7 3 12l5 5"/><path d="m16 7 5 5-5 5"/></svg>
+          <span data-i18n="tool_symmetry">Simetría</span>
+        </button>
+        <button type="button" class="mob-tool-tile" data-mob-pick-tool="battlegrid" data-mob-open-after="panel-battlegrid">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="1"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg>
+          <span data-i18n="lbl_grid_short">Grilla</span>
+        </button>
+        <button type="button" class="mob-tool-tile" data-mob-pick-tool="pan">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 11V6a2 2 0 0 0-4 0v4"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.8-5.9-2.4L3.3 16a2 2 0 0 1 2.9-2.7L8 15"/></svg>
+          <span data-i18n="tool_pan">Mover</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- MOBILE ADAPTIVE DOCK BAR (BOTTOM IN PORTRAIT, SIDE IN LANDSCAPE) — ESSENTIALS IN 1 TAP -->
     <nav id="mobile-dock" class="mobile-dock" aria-label="Mobile Panels">
-      <button class="mob-dock-btn" data-mob-panel="panel-tools" data-i18n="panel_tools_short">Herr.</button>
-      <button class="mob-dock-btn" data-mob-panel="panel-brush" data-i18n="lbl_color_short">Color</button>
-      <button class="mob-dock-btn" data-mob-panel="panel-shapes" data-i18n="panel_shapes">Formas</button>
-      <button class="mob-dock-btn" data-mob-panel="panel-battlegrid" data-i18n="lbl_grid_short">Grilla</button>
-      <button class="mob-dock-btn" data-mob-panel="panel-layers" data-i18n="panel_layers">Capas</button>
+      <button type="button" class="mob-dock-btn" data-mob-tool="brush" title="Pincel">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+        <span data-i18n="tool_brush">Pincel</span>
+      </button>
+      <button type="button" class="mob-dock-btn" data-mob-tool="eraser" title="Borrador">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/></svg>
+        <span data-i18n="tool_eraser">Borrar</span>
+      </button>
+      <button type="button" class="mob-dock-btn" data-mob-tool="pointer" title="Puntero">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l7 17 2.5-6.5L20 12 4 4z"/></svg>
+        <span data-i18n="tool_pointer">Puntero</span>
+      </button>
+      <button type="button" class="mob-dock-btn" data-mob-panel="panel-brush" data-mob-bp-tab="color" title="Color">
+        <span id="mob-dock-color-dot" class="mob-dock-color-dot"></span>
+        <span data-i18n="lbl_color_short">Color</span>
+      </button>
+      <button type="button" class="mob-dock-btn" data-mob-panel="panel-mob-tools" title="Herramientas">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+        <span data-i18n="panel_tools_short">Herr.</span>
+      </button>
+      <button type="button" class="mob-dock-btn" data-mob-panel="panel-layers" title="Capas">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+        <span data-i18n="panel_layers">Capas</span>
+      </button>
     </nav>
 
     <!-- WINDOWLESS BOTTOM QUICK SLIDERS (SIZE & OPACITY) -->
@@ -926,6 +1021,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=20261227ae"></script>
+  <script type="module" src="js/app.js?v=20261227af"></script>
 </body>
 </html>
